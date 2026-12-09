@@ -132,6 +132,7 @@ export default function tutorModeExtension(pi: ExtensionAPI): void {
   pi.registerTool({
     name: PROGRESS_TOOL,
     label: "Tutor Progress",
+    defaultActive: false,
     description: `Read or append learning evidence to ${PROGRESS_PATH}. This is the only repository file Tutor Mode may modify.`,
     promptSnippet: "Read or append evidence to the Tutor Mode learning notebook",
     promptGuidelines: [
@@ -170,6 +171,7 @@ export default function tutorModeExtension(pi: ExtensionAPI): void {
   pi.registerTool({
     name: BUILD_TOOL,
     label: "Tutor Xcode Build",
+    defaultActive: false,
     description: "Build an existing Xcode scheme without exposing an arbitrary shell. Derived data is written outside the repository and automatic package resolution is disabled.",
     promptSnippet: "Compile an existing Xcode scheme while Tutor Mode keeps source read-only",
     promptGuidelines: ["Use only to check learner-written code; do not treat a successful build as proof of understanding."],

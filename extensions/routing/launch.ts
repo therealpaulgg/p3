@@ -1,11 +1,10 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
-import { classifyDelegation, classifyModelRoute, type CapabilityTier, type Route, type RouteName, type RoutingDecision, type ThinkingLevel } from "./policy.ts";
+import { routeTier, routes, type CapabilityTier, type Route, type RouteName, type RoutingDecision, type ThinkingLevel } from "./policy.ts";
 import { isActiveTask, normalizeTaskOwner, type TaskHandle, type TaskOwner } from "./state.ts";
 import { prepareEvidence } from "./evidence.ts";
 import { pathForResultRef } from "./artifacts.ts";
-import { classifyRoute, routingClassifierConfig } from "./classifier.ts";
 import { recoverAbsentTask, launchHerdrAgent, type HerdrLaunch, type RoutedWorkerCapability } from "./herdr.ts";
 import { validateContinuation, withSessionStartLock } from "./continuation.ts";
 import { orchestrationError, OrchestrationError } from "./errors.ts";
@@ -81,10 +80,22 @@ async function launchRoutedTaskOnce(deps: LaunchDependencies, ctx: ExtensionCont
   const description = params.description.trim();
   const brief = `${description}\n${task}`;
   const phase = inferPhase(brief, params.phase);
-  const localDecision = classifyDelegation(brief, phase);
-  const decision = params.route === undefined ? await classifyRoute(brief, phase, localDecision, ctx, {}, routingClassifierConfig(deps.pi.getSettings?.())) : localDecision;
+  const currentRoute = ctx.model
+    ? (Object.entries(routes) as [RouteName, Route][]).find(([, r]) => r.provider === ctx.model?.provider && r.model === ctx.model?.id)?.[0]
+    : undefined;
+  const defaultRoute: RouteName = params.readonly ? "luna" : (currentRoute ?? "sol");
+  const defaultTier: CapabilityTier = params.readonly ? "small" : routeTier[defaultRoute];
+  const decision: RoutingDecision = {
+    target: defaultRoute,
+    tier: defaultTier,
+    delegate: true,
+    confidence: "high",
+    rationale: params.readonly
+      ? "Read-only bounded investigation defaults to a small route."
+      : `Defaults to current session tier (${defaultRoute}).`,
+  };
   deps.recordDecision(task, decision);
-  const requestedRoute = params.route?.trim() ?? classifyModelRoute(task, decision);
+  const requestedRoute = params.route?.trim() ?? defaultRoute;
   const cwd = resolve(params.cwd ?? ctx.cwd);
   const background = params.mode === "background";
   const evidence = prepareEvidence(params.files, cwd, pathForResultRef);

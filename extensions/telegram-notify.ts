@@ -350,9 +350,7 @@ export function createTelegramNotifyExtension(options: TelegramNotifyExtensionOp
         description: "Notify the user through Telegram only when the user-owned root task is truly complete or when progress is blocked and concrete user assistance is required. Never use for progress, substeps, delegated-worker completion, recoverable errors, or routine answers. Completion is queued until Pi fully settles; blockers are sent immediately.",
         promptSnippet: "Notify the user only for verified root-task completion or a genuine user-action blocker",
         promptGuidelines: [
-          "Call notify_user once with kind=completed only after the entire user-owned root task is finished and proportionately verified. Do not call it for substeps, partial work, delegated task completion, or merely because an agent turn is ending.",
-          "Call notify_user with kind=blocked only after exhausting safe in-scope options and when a specific action from the user is required. Include that action in assistance_needed.",
-          "Keep notification summaries short and sanitized. Never include secrets, command output, stack traces, source code, or the full final response.",
+          "Use notify_user once for verified root-task completion (kind=completed) or a genuine user-action blocker (kind=blocked with assistance_needed); keep summaries short and sanitized.",
         ],
         parameters: NotifyParams,
         async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
