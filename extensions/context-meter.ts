@@ -67,6 +67,18 @@ function formatMeter(ctx: ExtensionContext, sessionStartedAt: number, prunedCoun
   return `[meter] ${parts.join(" | ")}`;
 }
 
+function activeToolResultIds(ctx: ExtensionContext): Set<string> {
+  const ids = new Set<string>();
+  for (const entry of ctx.sessionManager.buildContextEntries()) {
+    if (entry.type !== "message") continue;
+    const msg = entry.message as { role?: string; toolCallId?: string };
+    if (msg.role === "toolResult" && typeof msg.toolCallId === "string") {
+      ids.add(msg.toolCallId);
+    }
+  }
+  return ids;
+}
+
 export default function contextMeterExtension(pi: ExtensionAPI): void {
   const pruned = new Map<string, string>();
   let sessionStartedAt = Date.now();
@@ -104,14 +116,7 @@ export default function contextMeterExtension(pi: ExtensionAPI): void {
 
   pi.on("session_compact", (_event, ctx) => {
     if (pruned.size === 0) return;
-    const activeIds = new Set<string>();
-    for (const entry of ctx.sessionManager.buildContextEntries()) {
-      if (entry.type !== "message") continue;
-      const msg = entry.message as { role?: string; toolCallId?: string };
-      if (msg.role === "toolResult" && typeof msg.toolCallId === "string") {
-        activeIds.add(msg.toolCallId);
-      }
-    }
+    const activeIds = activeToolResultIds(ctx);
     let changed = false;
     for (const id of [...pruned.keys()]) {
       if (!activeIds.has(id)) {
@@ -204,18 +209,24 @@ export default function contextMeterExtension(pi: ExtensionAPI): void {
         };
       }
 
+      const activeIds = activeToolResultIds(ctx);
       let added = 0;
+      let skipped = 0;
       for (const item of params.items) {
         const note = item.note.trim();
-        if (!note) continue;
+        if (!note || !activeIds.has(item.tool_call_id)) {
+          skipped++;
+          continue;
+        }
         pruned.set(item.tool_call_id, note);
         added++;
       }
-      persistState();
+      if (added > 0) persistState();
 
+      const skippedSuffix = skipped > 0 ? ` (${skipped} unknown or empty skipped)` : "";
       return {
-        content: [{ type: "text", text: `Pruned ${added} tool output${added === 1 ? "" : "s"} (${pruned.size} total pruned in this session).` }],
-        details: { added, totalPruned: pruned.size },
+        content: [{ type: "text", text: `Pruned ${added} tool output${added === 1 ? "" : "s"}${skippedSuffix} (${pruned.size} total pruned in this session).` }],
+        details: { added, skipped, totalPruned: pruned.size },
       };
     },
   });

@@ -80,9 +80,19 @@ async function launchRoutedTaskOnce(deps: LaunchDependencies, ctx: ExtensionCont
   const description = params.description.trim();
   const brief = `${description}\n${task}`;
   const phase = inferPhase(brief, params.phase);
-  const currentRoute = ctx.model
-    ? (Object.entries(routes) as [RouteName, Route][]).find(([, r]) => r.provider === ctx.model?.provider && r.model === ctx.model?.id)?.[0]
-    : undefined;
+  const currentRoute: RouteName | undefined = (() => {
+    const model = ctx.model;
+    if (!model) return undefined;
+    if (model.provider === "p3-failover" && Object.prototype.hasOwnProperty.call(routes, model.id)) {
+      return model.id as RouteName;
+    }
+    const normalizedProvider = model.provider === "anthropic-api"
+      ? "anthropic"
+      : model.provider === "openai"
+        ? "openai-codex"
+        : model.provider;
+    return (Object.entries(routes) as [RouteName, Route][]).find(([, r]) => r.provider === normalizedProvider && r.model === model.id)?.[0];
+  })();
   const defaultRoute: RouteName = params.readonly ? "luna" : (currentRoute ?? "sol");
   const defaultTier: CapabilityTier = params.readonly ? "small" : routeTier[defaultRoute];
   const decision: RoutingDecision = {
