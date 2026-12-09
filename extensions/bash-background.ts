@@ -11,8 +11,9 @@ import { formatProgramStatus, matchesKey, Text, truncateToWidth } from "@earendi
 import { Type, type TSchema } from "typebox";
 import { redactSensitiveText } from "./advisor/context.ts";
 
-/** Foreground window before a still-running command is handed off. Independent of `timeout`, which still kills. */
+/** Default foreground window before a still-running command is handed off. Independent of `timeout`, which still kills. */
 const YIELD_MS = 10_000;
+const MAX_WAIT_MS = 120_000;
 const STOP_WAIT_MS = 5_000;
 const COMPLETION_TYPE = "bash-job-complete";
 const PREVIEW_LINES = 5;
@@ -266,15 +267,30 @@ export default function bashBackground(pi: ExtensionAPI) {
       wall_time_seconds: Type.Number(),
     });
 
+    const baseProperties = (base.parameters as { properties?: Record<string, TSchema> }).properties ?? {};
+    const parameters = Type.Object({
+      ...baseProperties,
+      wait_ms: Type.Optional(Type.Number({
+        minimum: 0,
+        maximum: MAX_WAIT_MS,
+        description: `Foreground wait before handing off to background (default ${YIELD_MS}ms; 0 backgrounds immediately).`,
+      })),
+    });
+
     pi.registerTool({
       ...base,
-      description: `${base.description} If the command is still running after ${YIELD_MS / 1000} seconds it continues in the background: the result then has status "running" and a job_id instead of exit_code. Completion automatically wakes you with the exit code and output. Do not wait by looping, polling, or issuing short sleeps (including sleep 8 or sleep 9) to stay below the background threshold. Do independent work, or end your turn silently: no waiting announcement or acknowledgment is needed. The timeout still kills the command, in the background too.`, 
+      parameters,
+      description: `${base.description} Commands still running after wait_ms (default ${YIELD_MS / 1000}s) continue in the background with status "running" and a job_id; completion wakes you automatically. Set wait_ms higher for expected builds/tests or 0 to background immediately. Timeout still kills the command.`,
       promptGuidelines: [
         ...(base.promptGuidelines ?? []),
-        `bash commands running longer than ${YIELD_MS / 1000}s continue in the background. Their completion message automatically wakes you, even after you end your turn. Never keep a turn alive with sleep 8, sleep 9, other short sleeps, repeated status/output checks, or polling loops to evade backgrounding. Do independent useful work; if nothing remains that does not depend on the result, end your turn silently. Do not announce that you are waiting, acknowledge the handoff, or claim the task is complete. Put dependent shell steps in the same command (a && b). Use bash_job output only when its current output enables useful work now or the user asks, not to wait for completion; use stop to cancel.`, 
+        `Long bash commands hand off to background after wait_ms (default ${YIELD_MS / 1000}s) and wake you on completion. Set wait_ms to match expected runtime instead of polling or sleeping; if nothing independent remains after handoff, end your turn silently.`,
       ],
       outputSchema: Type.Union([base.outputSchema as TSchema, runningSchema]),
       async execute(toolCallId, params, signal, onUpdate, ctx) {
+        const rawWait = (params as { wait_ms?: number }).wait_ms;
+        const waitMs = typeof rawWait === "number" && Number.isFinite(rawWait)
+          ? Math.max(0, Math.min(MAX_WAIT_MS, Math.round(rawWait)))
+          : YIELD_MS;
         // The command runs under our own controller so it can outlive the tool call after handoff.
         const controller = new AbortController();
         const forwardAbort = () => controller.abort();
@@ -285,16 +301,19 @@ export default function bashBackground(pi: ExtensionAPI) {
         let handedOff = false;
         let job: Job | undefined;
         let latest: BashResult | undefined;
-        const settled: Promise<Outcome> = base.execute(toolCallId, params, controller.signal, (update) => {
+        const settled: Promise<Outcome> = base.execute(toolCallId, params as never, controller.signal, (update) => {
           latest = update;
           if (job) job.latest = update;
           if (!handedOff) onUpdate?.(update);
         }, ctx).then((result) => ({ result }), (error: unknown) => ({ error }));
 
-        let yieldNow: (value: undefined) => void = () => {};
-        const timer = setTimeout(() => yieldNow(undefined), YIELD_MS);
-        const first = await Promise.race([settled, new Promise<undefined>((resolve) => { yieldNow = resolve; })]);
-        clearTimeout(timer);
+        let first: Outcome | undefined;
+        if (waitMs > 0) {
+          let yieldNow: (value: undefined) => void = () => {};
+          const timer = setTimeout(() => yieldNow(undefined), waitMs);
+          first = await Promise.race([settled, new Promise<undefined>((resolve) => { yieldNow = resolve; })]);
+          clearTimeout(timer);
+        }
 
         if (first || signal?.aborted || disposed) {
           if (disposed) controller.abort();
@@ -309,7 +328,7 @@ export default function bashBackground(pi: ExtensionAPI) {
         signal?.removeEventListener("abort", forwardAbort);
         job = {
           id: randomUUID().slice(0, 8),
-          command: params.command,
+          command: String((params as { command?: string }).command ?? ""),
           startedAt,
           controller,
           latest,
@@ -342,10 +361,11 @@ export default function bashBackground(pi: ExtensionAPI) {
 
         const soFar = textOf(latest);
         const details = latest?.details;
+        const waitedSeconds = Math.round((Date.now() - startedAt) / 100) / 10;
         return {
           content: [{
             type: "text",
-            text: `${soFar ? `${soFar}\n\n` : ""}Still running after ${YIELD_MS / 1000}s; continuing in the background as job ${job.id}. Completion automatically wakes you with the result. Do not poll, loop, or issue short sleeps (including sleep 8 or sleep 9) to wait or avoid backgrounding. Do independent work, or end your turn silently without a waiting announcement or acknowledgment.`, 
+            text: `${soFar ? `${soFar}\n\n` : ""}Still running after ${waitedSeconds}s; continuing in the background as job ${job.id}. Completion wakes you automatically; do independent work or end your turn silently.`,
           }],
           details,
           structuredContent: {
@@ -354,7 +374,7 @@ export default function bashBackground(pi: ExtensionAPI) {
             output: soFar,
             truncated: details?.truncation?.truncated ?? false,
             ...(details?.fullOutputPath ? { full_output_path: details.fullOutputPath } : {}),
-            wall_time_seconds: YIELD_MS / 1000,
+            wall_time_seconds: waitedSeconds,
           },
         };
       },

@@ -452,9 +452,7 @@ export default function githubPullRequestWatchExtension(pi: ExtensionAPI): void 
     description: `Watch a GitHub PR once per minute. New review feedback and CI failures go directly to this session as a follow-up without interrupting an active turn. Routine updates wait for five minutes of quiet. Approvals and merges wake the session immediately. Does not launch fix workers.`,
     promptSnippet: "Subscribe this session to a relevant GitHub pull request",
     promptGuidelines: [
-      "Subscribe whenever you create, update, review, or wait on a pull request within your assigned task.",
-      "When the user asks about or to flush pending PR updates, call pr_flush.",
-      `End every comment or reply you post on a subscribed PR with ${PI_AGENT_MARKER} so it does not notify this session.`,
+      `Subscribe with pr_subscribe when creating/updating/waiting on a PR (use pr_flush to read held updates), and end your PR comments with ${PI_AGENT_MARKER}.`,
     ],
     parameters: PrParams,
     async execute(_toolCallId, params) {

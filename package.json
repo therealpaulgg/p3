@@ -15,7 +15,6 @@
   ],
   "pi": {
     "extensions": [
-      "./extensions/advisor.ts",
       "./extensions/agent-grants.ts",
       "./extensions/antigravity-acp.ts",
       "./extensions/bash-background.ts",
@@ -23,6 +22,7 @@
       "./extensions/claude-connectors.ts",
       "./extensions/claude-artifacts.ts",
       "./extensions/cli-proxy-api.ts",
+      "./extensions/context-meter.ts",
       "./extensions/github-pr-watch.ts",
       "./extensions/jev-compaction.ts",
       "./extensions/model-routing.ts",

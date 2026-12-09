@@ -528,14 +528,11 @@ export default function modelRoutingExtension(pi: ExtensionAPI) {
   pi.registerTool({
     name: "subagent",
     label: "Subagent",
-    description: "Launch one task in a visible Herdr agent with workflow guards. Automatic tasks have a fixed starting route with bounded provider failover on exhausted usage. Explicit choices stay fixed and never silently fall back. This is fire-and-forget: after launch, do independent work or end the turn; completion automatically wakes the primary exactly once with a bounded subagent message. Do not poll status/result, sleep, tail logs, or steer merely to ask whether it finished. Retrieve durable result text with subagent_control action=result; its displayed text is capped at 12,000 characters and resultRef identifies the complete artifact.",
+    description: "Launch a task in a visible Herdr agent tab. Read-only tasks default to a fast small route; write tasks inherit the current session's tier with provider failover unless you pass an explicit route/effort. Fire-and-forget: completion wakes you automatically; retrieve full output with subagent_control action=result.",
     promptSnippet: "Launch a guarded routed task in Herdr",
     promptGuidelines: [
-      "Use subagent and subagent_control for all agent orchestration; never manage agents through the herdr CLI directly. Subagents use bounded dedicated tabs in the root workspace; never create agent splits in the user-owned root tab.",
-      "Omit route and effort. Policy judges ambiguity, dependency horizon, checkability and consequences: exact bounded tiny edits can use Haiku/Luna; ordinary scoped work uses Sonnet/Sol; hard or consequential work uses Opus/Sol. There is no blanket UI/debug premium. Automatic tasks have a fixed starting route with bounded provider failover on exhausted usage; effort never exceeds high. An accurate phase and clear brief are how to influence routing. Set route or effort only when the user names a model or effort for the task being launched. Explicit choices never silently fall back.",
-      "A user's model or effort request applies only to the launches it names. Do not carry it forward to later subagents, and do not set route from memory notes or earlier launches. When relaunching a stopped or failed subagent, pass route/effort only if the original launch was explicitly user-directed.",
-      "Parallel subagents may share a working tree; split the work so they do not edit the same files, and declare owned_paths when overlap matters. Use depends_on when a task must wait for another to finish. Do not use subagent for simple work cheaper to do directly.",
-      "After launching, either continue genuinely independent work or end the turn. Automatic completion delivery will wake the primary. Never poll subagent_control, sleep, tail logs, or send impatience steering messages while a task is merely running.",
+      "Use subagent and subagent_control for Herdr orchestration (dedicated tabs; never manage agents via herdr CLI). Read-only investigations default to a small model; write tasks inherit your current tier unless you pass an explicit route/effort.",
+      "Split parallel subagents across non-overlapping files (declare owned_paths / depends_on when needed). After launching, do independent work or end your turn silently — completion wakes you automatically; never poll, sleep, or steer waiting workers.",
     ],
     parameters: RoutedTaskParams,
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
@@ -984,11 +981,9 @@ export default function modelRoutingExtension(pi: ExtensionAPI) {
   pi.registerTool({
     name: "model_route",
     label: "Model Route",
+    defaultActive: false,
     description: "Inspect the current primary session's route or recommend a task-level delegation target. It never changes the primary model; use the user-invoked /route command for an explicit manual override.",
     promptSnippet: "Inspect routing, classify delegation, or explicitly change the primary model route",
-    promptGuidelines: [
-      "Use model_route recommend only when a delegation target is genuinely unclear. Normally keep the primary on Sol and launch coherent delegated assignments through subagent.",
-    ],
     parameters: RouteParams,
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       if (params.action === "status") {
