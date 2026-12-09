@@ -102,10 +102,24 @@ export default function contextMeterExtension(pi: ExtensionAPI): void {
     restoreState(ctx);
   });
 
-  pi.on("session_compact", () => {
+  pi.on("session_compact", (_event, ctx) => {
     if (pruned.size === 0) return;
-    pruned.clear();
-    persistState();
+    const activeIds = new Set<string>();
+    for (const entry of ctx.sessionManager.buildContextEntries()) {
+      if (entry.type !== "message") continue;
+      const msg = entry.message as { role?: string; toolCallId?: string };
+      if (msg.role === "toolResult" && typeof msg.toolCallId === "string") {
+        activeIds.add(msg.toolCallId);
+      }
+    }
+    let changed = false;
+    for (const id of [...pruned.keys()]) {
+      if (!activeIds.has(id)) {
+        pruned.delete(id);
+        changed = true;
+      }
+    }
+    if (changed) persistState();
   });
 
   pi.on("context", (event) => {
@@ -130,8 +144,9 @@ export default function contextMeterExtension(pi: ExtensionAPI): void {
     return changed ? { messages: next } : undefined;
   });
 
-  // Append meter inside tool_result so prior messages stay immutable and prompt-cache hits grow each turn.
+  // Append meter inside top-level tool_result so prior messages stay immutable and prompt-cache hits grow each turn.
   pi.on("tool_result", (event, ctx) => {
+    if (event.parentToolCallId) return;
     const meter = formatMeter(ctx, sessionStartedAt, pruned.size);
     return {
       content: [...event.content, { type: "text" as const, text: `\n${meter}` }],
@@ -151,7 +166,7 @@ export default function contextMeterExtension(pi: ExtensionAPI): void {
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       if (params.action === "list") {
         const items: { id: string; tool: string; chars: number; preview: string }[] = [];
-        for (const entry of ctx.sessionManager.getBranch()) {
+        for (const entry of ctx.sessionManager.buildContextEntries()) {
           if (entry.type !== "message") continue;
           const msg = entry.message as { role?: string };
           if (msg.role !== "toolResult") continue;
