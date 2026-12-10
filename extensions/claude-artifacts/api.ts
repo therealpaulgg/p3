@@ -155,13 +155,13 @@ export async function readFile(slug: string, path: string) {
 }
 
 // The caller supplies a boot snapshot; only its scoped asset token reaches this fixed content host.
-export async function publishedResponse(slug: string, data: ArtifactBoot, path: string) {
+export async function publishedResponse(slug: string, data: ArtifactBoot, path: string, source = false) {
   parse(UUID, slug);
   parse(filePath, path);
   if (!data.files.some((entry) => entry.path === path)) fail("File path is not in this artifact's file listing.");
   const host = `${slug}.frame.claudeusercontent.com`;
   const encodedPath = path.split("/").map(encodeURIComponent).join("/");
-  const url = new URL(`https://${host}/_f/${data.ver}/${encodedPath}`);
+  const url = new URL(`https://${host}/_f/${data.ver}/${source ? "_src/" : ""}${encodedPath}`);
   if (url.host !== host || url.protocol !== "https:") fail("Untrusted artifact content endpoint.");
   url.searchParams.set("__frame_t", data.assetToken);
   return request(url, { Accept: "*/*" });
@@ -172,7 +172,8 @@ export async function downloadFile(slug: string, path: string, destination: stri
   const data = await boot(slug);
   const selected = data.files.find((entry) => entry.path === path);
   if (!selected) fail("File path is not in this artifact's file listing.");
-  const response = await publishedResponse(slug, data, path);
+  // The served entry page includes an injected runtime; the manifest hashes the stored source.
+  const response = await publishedResponse(slug, data, path, path === "index.html");
   try {
     return { slug, version: data.ver, ...viewer(data), path, contentType: selected.contentType,
       ...await saveResponse(response, destination, selected.sha256) };
