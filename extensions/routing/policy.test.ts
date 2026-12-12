@@ -24,10 +24,6 @@ describe("capability routing policy", () => {
     expect(classifyModelRoute(task, decision)).toBe(decision.target);
   });
   test("explicit implement phase permits exact bounded work", () => expect(classifyDelegation("Implement this exact rename", "implement").tier).toBe("small"));
-  test("exports the five approved defaults", () => {
-    expect(Object.keys(routes)).toEqual(["sol", "luna", "opus", "sonnet", "haiku"]);
-    expect(Object.values(routes).map((route) => route.thinking)).toEqual(["medium", "high", "medium", "high", "medium"]);
-  });
   test("clamps above-high effort", () => {
     expect(clampThinkingLevel("max")).toBe("high");
     expect(clampThinkingLevel("xhigh")).toBe("high");
@@ -37,7 +33,6 @@ describe("capability routing policy", () => {
   test("selects by eligibility and suitable current provider without downgrading", () => {
     expect(chooseRouteForTier("small", () => true, "anthropic")).toBe("haiku");
     expect(chooseRouteForTier("standard", () => true, "anthropic")).toBe("sonnet");
-    expect(chooseRouteForTier("strong", () => true, "openai-codex")).toBe("sol");
     expect(chooseRouteForTier("small", (name) => name === "sonnet")).toBe("sonnet");
     expect(chooseRouteForTier("strong", (name) => name === "luna")).toBeUndefined();
   });

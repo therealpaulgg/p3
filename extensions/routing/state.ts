@@ -137,7 +137,7 @@ export function recommendEscalation(task: Pick<TaskHandle, "state" | "route" | "
   if (task.state === "blocked") return "Steer the Herdr agent with the missing decision or inspect its pane.";
   if (task.state === "interrupted") return "Its output is partial, not a result. Steer it to resume, or stop it.";
   if (task.error && /auth|credential|model|unavailable/i.test(task.error)) return "Resolve model credentials or explicitly select an available route; do not silently substitute an explicit route.";
-  if (task.state === "failed" || task.state === "stopped" || task.state === "abandoned") return "Return the evidence to the Sol primary and reassess scope or quality needs.";
+  if (task.state === "failed" || task.state === "stopped" || task.state === "abandoned") return "Return the evidence to the primary and reassess scope or quality needs.";
   if (task.state === "completed" && (task.resultChars ?? 0) < 40) return "The result is unusually short; verify it before reporting completion.";
   if (task.fallbackFrom) return `Policy fallback used ${task.route} because ${task.fallbackFrom} was unavailable; use an explicit route to forbid substitution.`;
   return undefined;

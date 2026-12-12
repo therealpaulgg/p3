@@ -142,7 +142,7 @@ This opt-in development harness requires a running Herdr session. It creates its
 
 ## Model routing and usage failover
 
-The router considers Haiku 5.5, Sonnet 5.5, Opus 5.5, GPT-6 Luna, and GPT-6.1 Sol. A routing classifier judges the required capability from ambiguity, dependency horizon, verification difficulty, and failure consequences; code selects an eligible provider/model. Exact, cheaply checkable edits may use small models. Ordinary UI or debugging work does not automatically require Opus. Without a classifier, a conservative local policy applies.
+GPT-6.3 Astra is the default for standard and strong work and for Auto without a prior selection. Read-only workers default to GPT-6 Luna; other workers inherit a recognized parent route or use Astra. Sol and Claude routes remain available. A routing classifier judges the required capability from ambiguity, dependency horizon, verification difficulty, and failure consequences; code selects an eligible provider/model. Exact, cheaply checkable edits may use small models. Ordinary UI or debugging work does not automatically require Opus. Without a classifier, a conservative local policy applies.
 
 The routing classifier is any native Pi [classifier model](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/models.md#use-classifier-models), set as an ordered `provider/model` list under `p3.routingClassifiers` in `~/.pi/agent/settings.json` or a project's `.pi/settings.json`:
 

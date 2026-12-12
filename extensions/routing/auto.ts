@@ -1,6 +1,6 @@
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { routeWithFailover, type FailoverState } from "./failover.ts";
+import { replacement, routeWithFailover, type FailoverState } from "./failover.ts";
 import { routes, clampThinkingLevel, type ThinkingLevel } from "./policy.ts";
 
 export default function (pi: ExtensionAPI) {
@@ -20,7 +20,7 @@ export default function (pi: ExtensionAPI) {
     name: "Auto (sticky + failover)",
     thinkingLevels: ["off", "minimal", "low", "medium", "high"],
     route(request, ctx) {
-      return routeWithFailover(request, ctx, () => {
+      return routeWithFailover(request, ctx, async () => {
         // Entering Auto preserves a manual selection even if that model has not answered yet.
         if (enteredFrom) {
           const selected = enteredFrom;
@@ -36,9 +36,9 @@ export default function (pi: ExtensionAPI) {
         if (request.previous) {
           return { model: request.previous.model, thinkingLevel: clampThinkingLevel(request.previous.thinkingLevel ?? request.thinkingLevel) };
         }
-        const model = ctx.modelRegistry.find(routes.opus.provider, routes.opus.model);
-        if (!model) throw new Error("Auto needs a physical starting model; select one before enabling Auto");
-        return { model, thinkingLevel: clampThinkingLevel(request.thinkingLevel) };
+        const initial = await replacement({ ...routes.astra, thinkingLevel: clampThinkingLevel(request.thinkingLevel) }, [], request.messages, ctx);
+        if (!initial) throw new Error("Auto needs an eligible physical starting model; select one before enabling Auto");
+        return initial;
       });
     },
   });
