@@ -36,7 +36,7 @@ export default function (pi: ExtensionAPI) {
         if (request.previous) {
           return { model: request.previous.model, thinkingLevel: clampThinkingLevel(request.previous.thinkingLevel ?? request.thinkingLevel) };
         }
-        const model = ctx.modelRegistry.find(routes.opus.provider, routes.opus.model);
+        const model = ctx.modelRegistry.find(routes.astra.provider, routes.astra.model);
         if (!model) throw new Error("Auto needs a physical starting model; select one before enabling Auto");
         return { model, thinkingLevel: clampThinkingLevel(request.thinkingLevel) };
       });

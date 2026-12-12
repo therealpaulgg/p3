@@ -33,7 +33,7 @@ const RouteParams = Type.Object({
 const RoutedTaskParams = Type.Object({
   task: Type.String({ minLength: 1, description: "Self-contained assignment for the subagent" }),
   description: Type.String({ minLength: 3, maxLength: 80, description: "Short task label" }),
-  route: Type.Optional(Type.String({ minLength: 1, description: "Model override. Omit it or use auto for automatic task routing: capability routing chooses Haiku/Luna for exact bounded work (including tiny implementation), Sonnet/Sol for standard work, and Opus/Sol for strong work. It considers ambiguity, horizon, checkability and consequences, then actual availability and current-provider preference. Set it only when the user named a model for this specific task." })),
+  route: Type.Optional(Type.String({ minLength: 1, description: "Model override. Omit it or use auto for automatic task routing: read-only workers default to Luna; other workers inherit the current route or default to GPT-6.3 Astra, subject to availability. Set it only when the user named a model for this specific task." })),
   effort: Type.Optional(StringEnum(["off", "minimal", "low", "medium", "high"] as const, {
     description: "Reasoning effort override. Omit for the route default unless the user asked for an effort level for this specific task.",
   })),

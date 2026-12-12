@@ -93,7 +93,7 @@ async function launchRoutedTaskOnce(deps: LaunchDependencies, ctx: ExtensionCont
         : model.provider;
     return (Object.entries(routes) as [RouteName, Route][]).find(([, r]) => r.provider === normalizedProvider && r.model === model.id)?.[0];
   })();
-  const defaultRoute: RouteName = params.readonly ? "luna" : (currentRoute ?? "sol");
+  const defaultRoute: RouteName = params.readonly ? "luna" : (currentRoute ?? "astra");
   const defaultTier: CapabilityTier = params.readonly ? "small" : routeTier[defaultRoute];
   const decision: RoutingDecision = {
     target: defaultRoute,

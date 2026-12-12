@@ -1,6 +1,6 @@
 import { inferPhase, type TaskPhase } from "./workflow.ts";
 
-export type RouteName = "sol" | "luna" | "opus" | "sonnet" | "haiku";
+export type RouteName = "astra" | "sol" | "luna" | "opus" | "sonnet" | "haiku";
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high";
 export type CapabilityTier = "small" | "standard" | "strong";
 export type DelegationTarget = RouteName;
@@ -24,6 +24,7 @@ export interface RoutingDecision {
 }
 
 export const routes: Record<RouteName, Route> = {
+  astra: { label: "Astra", provider: "openai-codex", model: "gpt-6.3-astra", thinking: "medium", purpose: "Default for coding and demanding reasoning" },
   sol: { label: "Sol", provider: "openai-codex", model: "gpt-6.2-sol", thinking: "medium", purpose: "Standard coding and demanding reasoning" },
   luna: { label: "Luna", provider: "openai-codex", model: "gpt-6-luna", thinking: "high", purpose: "Exact, bounded, cheaply checkable work" },
   opus: { label: "Opus", provider: "anthropic", model: "claude-opus-5-5", thinking: "medium", purpose: "Ambiguous, long-horizon, hard-to-check or consequential work" },
@@ -37,12 +38,12 @@ export function clampThinkingLevel(level: string | undefined): ThinkingLevel {
 }
 
 export const routeTier: Record<RouteName, CapabilityTier> = {
-  luna: "small", haiku: "small", sol: "standard", sonnet: "standard", opus: "strong",
+  astra: "strong", luna: "small", haiku: "small", sol: "standard", sonnet: "standard", opus: "strong",
 };
 
 // Stable tie order, not a provider capability or subscription-budget ranking.
 export const tierCandidates: Record<CapabilityTier, readonly RouteName[]> = {
-  small: ["luna", "haiku"], standard: ["sol", "sonnet"], strong: ["opus", "sol"],
+  small: ["luna", "haiku"], standard: ["astra", "sol", "sonnet"], strong: ["astra", "opus", "sol"],
 };
 
 export interface RouteSelectionOptions {
@@ -72,22 +73,23 @@ export function chooseRouteForTier(tier: CapabilityTier, isAvailable: (name: Rou
 }
 
 export const fallbackChains: Record<RouteName, RouteName[]> = {
-  luna: ["luna", "haiku", "sol", "sonnet", "opus"],
-  haiku: ["haiku", "luna", "sonnet", "sol", "opus"],
+  astra: ["astra", "opus", "sol"],
+  luna: ["luna", "haiku", "astra", "sol", "sonnet", "opus"],
+  haiku: ["haiku", "luna", "astra", "sonnet", "sol", "opus"],
   sol: ["sol", "sonnet", "opus"],
   sonnet: ["sonnet", "sol", "opus"],
-  opus: ["opus", "sol"],
+  opus: ["opus", "astra", "sol"],
 };
 
 /** Conservative offline fallback: task category alone never establishes difficulty. */
 export function classifyDelegation(task: string, _phase: TaskPhase = inferPhase(task)): RoutingDecision {
   const text = task.toLowerCase();
   const strong = /\b(ambiguous|architecture|architectural|high[- ]consequence|high[- ]risk|production decision|destructive|hard to reverse|security[- ]critical|incident|cross[- ]cutting|undocumented invariants|race condition|deadlock|intermittent|elusive|long[- ]horizon|trade[- ]offs?)\b/.test(text);
-  if (strong) return { target: "opus", tier: "strong", delegate: false, confidence: "high", rationale: "Ambiguity, long dependencies, difficult verification or costly mistakes require a strong route." };
+  if (strong) return { target: "astra", tier: "strong", delegate: false, confidence: "high", rationale: "Ambiguity, long dependencies, difficult verification or costly mistakes require a strong route." };
   const bounded = /\b(find where|locate|list callers|list references|extract exact|copy the named|re[- ]run (the )?checks|exact rename|rename the field|change (this|the) (label|css spacing)|replace the literal)\b/.test(text);
   const unresolved = /\b(unknown|investigate|decide|design|root[- ]cause|migration|refactor|polish)\b/.test(text);
   if (bounded && !unresolved) return { target: "luna", tier: "small", delegate: true, confidence: "medium", rationale: "An exact short assignment with an independently checkable result can use a small route, including tiny implementation." };
-  return { target: "sol", tier: "standard", delegate: true, confidence: "medium", rationale: "Unknown difficulty or ordinary bounded coding stays on a standard route; category alone does not justify a premium." };
+  return { target: "astra", tier: "standard", delegate: true, confidence: "medium", rationale: "Unknown difficulty or ordinary bounded coding stays on a standard route; category alone does not justify a premium." };
 }
 
 export function classifyModelRoute(_task: string, decision = classifyDelegation(_task)): RouteName {
