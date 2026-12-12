@@ -140,7 +140,7 @@ async function eligible(model: Model<Api>, messages: readonly Message[], ctx: Ex
   return ctx.modelRegistry.hasConfiguredAuth(model) && (await ctx.modelRegistry.getApiKeyAndHeaders(model)).ok;
 }
 
-async function replacement(selected: PhysicalRoute, tried: readonly string[], messages: readonly Message[], ctx: ExtensionContext): Promise<ModelRoute | undefined> {
+export async function replacement(selected: PhysicalRoute, tried: readonly string[], messages: readonly Message[], ctx: ExtensionContext): Promise<ModelRoute | undefined> {
   const name = routeName(selected);
   if (!name) return undefined;
   for (const candidate of fallbackChains[name]) {
