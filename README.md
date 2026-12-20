@@ -45,6 +45,9 @@ Routing works under either Herdr backend; they do not share agents. A session in
 
 On Herdr Core:
 
+- New directly launched interactive Pi sessions get `herdr.role=orchestrator` unless `p3.role-override=off`. Existing crowns are preserved, and existing unmarked sessions, peers and subagents are not automatically crowned.
+- Independent workspace peers carry `p3.owner` (the launching or verified resuming primary’s `p3.session-id`). It is display metadata, not a Core parent or a messaging permission.
+- `p3.activity` and `p3.activity-since` (epoch milliseconds) describe the current phase. A wait adds `p3.waiting-on`; only a human decision adds `p3.attention=user`. Merely watching GitHub or having a live peer does not imply waiting. Pi events drive these labels; Jev can refine ambiguous work and final replies from bounded, scrubbed text without delaying turns.
 - Subagents run as child terminals of the primary (`outlive_parent`, `no_notify`) and appear under it in the Herdr App's agent list instead of in dedicated tabs. Pi reports its own status. `focus` does nothing and points you to the sidebar, and closing a worker kills and removes its terminal.
 - `workspace_agent` runs `git worktree add` itself (`~/.herdr/worktrees/<repo>/<branch>`) and starts the peer with `herdr.space`/`herdr.tab` labels. The Herdr App then shows it in its own space, nested under the repository's main checkout when that has a space. Attachments open as a new tab in the primary's space.
 - Peer messages keep p3's own protocol and receipts; the primary and peer must share a user and `TMPDIR`.
