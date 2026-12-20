@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { accessSync, constants, realpathSync } from "node:fs";
+import { accessSync, constants, existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -222,15 +222,28 @@ export const coreMux: Mux = {
     progress.stage = "interactive_readiness";
     return worker;
   },
-  async reportSession(_pi, terminalId, sessionPath, _sequence, _startSource, sessionId) {
+  async reportSession(_pi, terminalId, sessionPath, _sequence, startSource, sessionId) {
     const identity = JSON.stringify([sessionPath, sessionId]);
-    if (publishedSession.get(terminalId) === identity) return;
-    await call("terminal.label", { terminal: terminalId, labels: { [LABEL_SESSION]: sessionPath, [LABEL_SESSION_ID]: sessionId ?? "" } });
+    if (publishedSession.get(terminalId) === identity && (!startSource || startSource === "startup")) return;
+    const labels: Record<string, string> = { [LABEL_SESSION]: sessionPath, [LABEL_SESSION_ID]: sessionId ?? "" };
+    if (startSource) {
+      Object.assign(labels, { "p3.activity": "idle", "p3.activity-since": String(Date.now()), "p3.waiting-on": "", "p3.attention": "", "p3.subagents": "" });
+      if (["new", "resume", "fork"].includes(startSource)) labels["p3.owner"] = "";
+      if (startSource === "startup" && !existsSync(sessionPath) && !process.env.PI_ROUTED_ASSIGNMENT_ID && !process.env.PI_ROUTING_MANIFEST) {
+        const current = await call("terminal.get", { terminal: terminalId }, 1000).catch(() => undefined);
+        const prior = current?.labels;
+        if (prior && !current.parent && !prior[LABEL_HANDLE] && !prior[LABEL_ASSIGNMENT] && !prior["p3.owner"] &&
+          !prior[LABEL_SESSION] && !prior[LABEL_SESSION_ID] && !prior["herdr.role"] && prior["p3.role-override"] !== "off") {
+          labels["herdr.role"] = "orchestrator";
+        }
+      }
+    }
+    await call("terminal.label", { terminal: terminalId, labels }, 1000);
     publishedSession.set(terminalId, identity);
   },
   async reportMetadata(_pi, terminalId, _source, tokens) {
     // A label with an empty value is removed.
-    await call("terminal.label", { terminal: terminalId, labels: Object.fromEntries(Object.entries(tokens).map(([key, value]) => [`p3.${key}`, value ?? ""])) });
+    await call("terminal.label", { terminal: terminalId, labels: Object.fromEntries(Object.entries(tokens).map(([key, value]) => [`p3.${key}`, value ?? ""])) }, 1000);
   },
   async worktreeList(pi, request): Promise<WorktreeSource> {
     const cwd = request.cwd ?? process.cwd();

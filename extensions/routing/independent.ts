@@ -286,12 +286,13 @@ export function registerIndependentAgentTools(pi: ExtensionAPI, resolveModel: (c
       failure.stage = "agent_start"; failure.ids = { branch, paneId, workspaceId: newWorkspaceId };
       const agent = `i-${randomUUID().slice(0, 12)}`;
       const assignedSessionId = randomUUID();
+      const ownerSessionId = detectMux() === "core" ? ctx.sessionManager.getSessionId() : undefined;
       const startArgs = [...model, "--session-id", assignedSessionId, "--name", params.description];
       for (const delay of [150, 350, 750, 1500]) {
         await new Promise((resolve) => setTimeout(resolve, delay));
         try {
           // Core replaces the reserved placement with the started terminal's address.
-          paneId = (await mux().startAgent(pi, agent, paneId, startArgs, ctx.sessionManager.getSessionId()))?.paneId ?? paneId;
+          paneId = (await mux().startAgent(pi, agent, paneId, startArgs, ownerSessionId))?.paneId ?? paneId;
           break;
         }
         catch (error) {

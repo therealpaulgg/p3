@@ -1,20 +1,5 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { getJevModel } from "./jev.ts";
-
-const MAX_TEXT = 2_000;
-
-function scrub(text: string): string {
-  let result = text.slice(0, MAX_TEXT)
-    .replace(/\b(?:gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,}|sk-[A-Za-z0-9_-]{12,})\b/g, "[redacted]")
-    .replace(/\b(Bearer\s+)\S+/gi, "$1[redacted]")
-    .replace(/\b(password|secret|token|api[_-]?key)\s*[:=]\s*\S+/gi, "$1=[redacted]");
-  for (const [name, value] of Object.entries(process.env)) {
-    if (/(TOKEN|SECRET|KEY|PASSWORD|CREDENTIAL)/i.test(name) && value && value.length >= 12) {
-      result = result.replaceAll(value, "[redacted]");
-    }
-  }
-  return result;
-}
+import { getJevModel, scrub } from "./jev.ts";
 
 /** Jev judges timing, never the truth of a peer's claim or authority to act. */
 export async function shouldInterruptPeer(message: string, task: string, activity: string, ctx: ExtensionContext): Promise<boolean> {

@@ -13,10 +13,14 @@ export function registerRoutedSessionIdentity(pi: ExtensionAPI): void {
   const publish = async (ctx: ExtensionContext, reason?: string) => {
     const { backend, id: pane } = selfIdentity();
     const path = ctx.sessionManager.getSessionFile();
-    if (ctx.mode !== "tui" || !backend || !pane || !path) return;
+    if (ctx.mode !== "tui" || !backend || !pane) return;
+    if (backend === "core") {
+      await mux().reportSession(pi, pane, path ?? "", ++sequence, reason, ctx.sessionManager.getSessionId()).catch(() => undefined);
+      return;
+    }
     // Herdr selects Pi session identity from this canonical source. A custom source
     // is accepted but invisible to agent.get. Leave lifecycle state to Herdr/native hooks.
-    await mux().reportSession(pi, pane, path, ++sequence, reason, backend === "core" ? ctx.sessionManager.getSessionId() : undefined);
+    if (path) await mux().reportSession(pi, pane, path, ++sequence, reason);
   };
   pi.on("session_start", (event, ctx) => publish(ctx, event.reason));
   // A new Pi session may not have a file until its first turn starts.

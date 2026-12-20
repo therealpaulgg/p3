@@ -1,3 +1,5 @@
+import { BASH_PENDING_EVENT } from "./routing/activity-signals.ts";
+export { BASH_PENDING_EVENT } from "./routing/activity-signals.ts";
 import { randomUUID } from "node:crypto";
 import { stripVTControlCharacters } from "node:util";
 import {
@@ -18,11 +20,6 @@ const STOP_WAIT_MS = 5_000;
 const COMPLETION_TYPE = "bash-job-complete";
 const PREVIEW_LINES = 5;
 const WIDGET_KEY = "p3-bash-jobs";
-/**
- * Same-process lifecycle signal: `{ pending }` counts running jobs plus completions not yet admitted into
- * the conversation, so a routed worker never settles while background work can still wake it.
- */
-export const BASH_PENDING_EVENT = "bash-background:pending";
 /** Request to stop every running job, e.g. when a routed worker is cancelled while idle. */
 export const BASH_STOP_EVENT = "bash-background:stop";
 
