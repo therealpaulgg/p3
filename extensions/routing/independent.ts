@@ -291,7 +291,7 @@ export function registerIndependentAgentTools(pi: ExtensionAPI, resolveModel: (c
         await new Promise((resolve) => setTimeout(resolve, delay));
         try {
           // Core replaces the reserved placement with the started terminal's address.
-          paneId = (await mux().startAgent(pi, agent, paneId, startArgs))?.paneId ?? paneId;
+          paneId = (await mux().startAgent(pi, agent, paneId, startArgs, ctx.sessionManager.getSessionId()))?.paneId ?? paneId;
           break;
         }
         catch (error) {
@@ -387,6 +387,9 @@ export function registerIndependentAgentTools(pi: ExtensionAPI, resolveModel: (c
         } else {
           if (!["idle", "done", "blocked"].includes(executor.status)) throw new Error("Executor is already working; coordinate rather than submitting duplicate work");
           recordChild(self, target);
+          if (detectMux() === "core") {
+            void mux().reportMetadata(pi, work.executor.pane, "pi-routing:owner", { owner: ctx.sessionManager.getSessionId() }).catch(() => undefined);
+          }
           // A single submission: ambiguous failure preserves paused/open intent, never retries.
           await mux().prompt(pi, work.executor.pane, [params.message, evidence.text].filter(Boolean).join("\n\n"));
           work.status = "open";

@@ -66,7 +66,7 @@ export interface Mux {
   getAgent(pi: ExtensionAPI, target: string): Promise<MuxAgent | undefined>;
   listAgents(pi: ExtensionAPI): Promise<MuxAgent[] | undefined>;
   /** Start a Pi agent process in an existing pane (core: a reserved placement); resolves once the backend acknowledges the launch. Peer/attachment paths only. */
-  startAgent(pi: ExtensionAPI, name: string, paneId: string, args: string[]): Promise<MuxAgent | undefined>;
+  startAgent(pi: ExtensionAPI, name: string, paneId: string, args: string[], ownerSessionId?: string): Promise<MuxAgent | undefined>;
   /** With `awaitStart`, also waits (bounded) for the agent to leave idle; may reject `agent_prompt_stalled`. */
   prompt(pi: ExtensionAPI, target: string, text: string, opts?: { awaitStart?: boolean }): Promise<void>;
   sendKeys(pi: ExtensionAPI, target: string, keys: string[]): Promise<void>;
