@@ -101,7 +101,7 @@ afterEach(() => {
   rmSync(temp, { recursive: true, force: true });
 });
 
-const run = (name: string, params: any) => tools.get(name).execute("id", params, undefined, undefined, { cwd: repo, model: undefined });
+const run = (name: string, params: any) => tools.get(name).execute("id", params, undefined, undefined, { cwd: repo, model: undefined, sessionManager: { getSessionId: () => "primary-session" } });
 const text = (result: any) => result.content[0].text as string;
 
 describe("workspace agents on Herdr Core", () => {
