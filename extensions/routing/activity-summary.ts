@@ -28,28 +28,29 @@ export function activityKeywords(text: string) {
 
 export function activitySummary(pi: ExtensionAPI, update: (text: string) => void,
   stillFits: (ctx: ExtensionContext, text: string) => Promise<boolean | undefined>) {
-  let recent: string[] = [], previous = "";
+  let recent: string[] = [], previous = "", keywords = "";
   let attempts = 0, nextAt = 0;
   let pending: AbortController | undefined;
   let timer: NodeJS.Timeout | undefined;
   const cancel = () => {
     clearTimeout(timer);
+    timer = undefined;
     pending?.abort();
     pending = undefined;
   };
   const clear = (newTurn = false) => {
     cancel();
     recent = [];
-    previous = "";
+    previous = keywords = "";
     if (newTurn) attempts = 0;
     update("");
   };
   async function generate(ctx: ExtensionContext, data: string, signal: AbortSignal) {
     if (previous) {
       const keep = await stillFits(ctx, `${previous}\n${data}`);
-      if (signal.aborted || keep === undefined) return;
-      if (keep) { update(previous); return; }
+      if (signal.aborted || keep !== false) return;
       previous = "";
+      update("");
     }
     const [model] = candidateModels(ctx, sessionNamingConfig(pi.getSettings?.()));
     if (!model || signal.aborted) return;
@@ -60,15 +61,16 @@ export function activitySummary(pi: ExtensionAPI, update: (text: string) => void
   }
   return {
     clear,
-    tool(ctx: ExtensionContext, phase: string, keywords: string, name: string, args: { path?: unknown; command?: unknown }) {
+    tool(ctx: ExtensionContext, phase: string, terms: string, name: string, args: { path?: unknown; command?: unknown }) {
       const item = evidence(name, args);
-      if (!item) { clear(); return; }
-      if (item === recent.at(-1)) return;
-      cancel();
-      update("");
-      recent = [...recent.slice(-3), item];
-      if (attempts >= 6) return;
+      if (!item || (item === recent.at(-1) && (!terms || terms === keywords))) return;
+      pending?.abort();
+      keywords = terms;
+      if (item !== recent.at(-1)) recent = [...recent.slice(-3), item];
+      // Keep one deadline even when tools arrive faster than the debounce interval.
+      if (timer || attempts >= 6) return;
       timer = setTimeout(() => {
+        timer = undefined;
         attempts++;
         nextAt = Date.now() + 30_000;
         pending = new AbortController();
