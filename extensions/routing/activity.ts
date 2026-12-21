@@ -105,7 +105,7 @@ export function registerActivity(pi: ExtensionAPI) {
     snapshot();
   }, async (ctx, text) => {
     const fit = await classify(ctx, { keep: "The phrase still fits the latest work", change: "The focus materially changed" },
-      "Does the first line still describe the latest tool activity below it?", text);
+      "Does the first line describe the latest action and subject? Prioritize latest and keywords over earlier tools, phase or title.", text);
     return fit && fit === "keep";
   });
   const render = () => {
