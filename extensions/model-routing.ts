@@ -22,6 +22,7 @@ import { manifestPathForPane, readRoutingManifest, restoreTaskHandle, ROUTING_MA
 import { focusManifestPane, RoutedTaskWidget } from "./routing/navigator.ts";
 import { inboxPath, sendParentMessage, startParentInbox } from "./routing/messages.ts";
 import { formatEstimatedCost, sumSessionCost, aggregateUsageCoverage, readIncrementalUsage } from "./routing/usage.ts";
+import { registerActivity } from "./routing/activity.ts";
 import { registerIndependentAgentTools } from "./routing/independent.ts";
 import { providerIsCoolingDown, registerFailoverModels, wrappedModelRef } from "./routing/failover.ts";
 
@@ -92,6 +93,7 @@ export default function modelRoutingExtension(pi: ExtensionAPI) {
   let terminalInputUnsubscribe: (() => void) | undefined;
   let routedWidget: RoutedTaskWidget | undefined;
   let manifestSignature = "";
+  const updateSubagents = registerActivity(pi);
   let parentMetadataCount: number | undefined;
   let parentInbox: Server | undefined;
   let parentInboxPath: string | undefined;
@@ -231,7 +233,9 @@ export default function modelRoutingExtension(pi: ExtensionAPI) {
   const refreshParentMetadata = () => {
     const paneId = selfIdentity().id;
     if (!ownsManifest || !paneId) return;
-    const count = [...taskHandles.values()].filter(isActiveTask).length;
+    const active = [...taskHandles.values()].filter(isActiveTask);
+    updateSubagents?.(active.filter(task => !task.background).length);
+    const count = active.length;
     if (count === parentMetadataCount) return;
     parentMetadataCount = count;
     void mux().reportMetadata(pi, paneId, "pi-routing:delegation", { subagents: count > 0 ? `${count} subagents active` : null }).catch(() => undefined);
@@ -1069,6 +1073,7 @@ export default function modelRoutingExtension(pi: ExtensionAPI) {
     const self = selfIdentity();
     ownsManifest = !inheritedManifest && !!self.backend && !!self.id;
     manifestPath = inheritedManifest || (ownsManifest ? manifestPathForPane(ctx.sessionManager.getSessionDir(), self.id!) : undefined);
+    parentMetadataCount = undefined;
     taskHandles.clear();
     routingManifest = readRoutingManifest(manifestPath);
     if (ownsManifest && routingManifest?.parentSessionId !== ctx.sessionManager.getSessionId()) routingManifest = undefined;

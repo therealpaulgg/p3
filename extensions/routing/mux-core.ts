@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { accessSync, constants, realpathSync } from "node:fs";
+import { accessSync, constants, existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -174,7 +174,7 @@ export const coreMux: Mux = {
     for (const pane of await coreMux.listPanes(pi, workspaceId) ?? []) await coreMux.closePane(pi, pane.paneId);
   },
   async createTab(_pi, options: CreateTabOptions) { return reserve(options.workspaceId || undefined, undefined, options.cwd, options.env, options.labels); },
-  async startAgent(_pi, name, paneId, args) {
+  async startAgent(_pi, name, paneId, args, ownerSessionId) {
     const slot = slots.get(paneId);
     if (!slot) throw new Error(`Herdr Core has no pane ${paneId} to start an agent in; reserve a placement with createTab/worktreeOpen`);
     // Like a worker, a peer is a core terminal that outlives this session; only p3's own variables are passed
@@ -182,7 +182,7 @@ export const coreMux: Mux = {
     const run = await call("terminal.run", {
       argv: [piExecutable(), ...args], cwd: slot.cwd, name,
       env: { ...(process.env.PI_CODING_AGENT_DIR ? { PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR } : {}), ...slot.env },
-      labels: { ...slot.labels, [LABEL_HANDLE]: name },
+      labels: { ...slot.labels, [LABEL_HANDLE]: name, ...(ownerSessionId ? { "p3.owner": ownerSessionId } : {}) },
       // A peer (worktree placement) is independent, as under the TUI: no core parent, so the App lists it as its
       // own agent rather than under this session. Attachments stay this session's children.
       ...(slot.labels[LABEL_WORKTREE] ? { no_parent: true } : { caller: callerId() }),
@@ -222,15 +222,28 @@ export const coreMux: Mux = {
     progress.stage = "interactive_readiness";
     return worker;
   },
-  async reportSession(_pi, terminalId, sessionPath, _sequence, _startSource, sessionId) {
+  async reportSession(_pi, terminalId, sessionPath, _sequence, startSource, sessionId) {
     const identity = JSON.stringify([sessionPath, sessionId]);
-    if (publishedSession.get(terminalId) === identity) return;
-    await call("terminal.label", { terminal: terminalId, labels: { [LABEL_SESSION]: sessionPath, [LABEL_SESSION_ID]: sessionId ?? "" } });
+    if (publishedSession.get(terminalId) === identity && (!startSource || startSource === "startup")) return;
+    const labels: Record<string, string> = { [LABEL_SESSION]: sessionPath, [LABEL_SESSION_ID]: sessionId ?? "" };
+    if (startSource) {
+      Object.assign(labels, { "p3.activity": "idle", "p3.activity-since": String(Date.now()), "p3.waiting-on": "", "p3.attention": "", "p3.subagents": "" });
+      if (["new", "resume", "fork"].includes(startSource)) labels["p3.owner"] = "";
+      if (startSource === "startup" && !existsSync(sessionPath) && !process.env.PI_ROUTED_ASSIGNMENT_ID && !process.env.PI_ROUTING_MANIFEST) {
+        const current = await call("terminal.get", { terminal: terminalId }, 1000).catch(() => undefined);
+        const prior = current?.labels;
+        if (prior && !current.parent && !prior[LABEL_HANDLE] && !prior[LABEL_ASSIGNMENT] && !prior["p3.owner"] &&
+          !prior[LABEL_SESSION] && !prior[LABEL_SESSION_ID] && !prior["herdr.role"] && prior["p3.role-override"] !== "off") {
+          labels["herdr.role"] = "orchestrator";
+        }
+      }
+    }
+    await call("terminal.label", { terminal: terminalId, labels }, 1000);
     publishedSession.set(terminalId, identity);
   },
   async reportMetadata(_pi, terminalId, _source, tokens) {
     // A label with an empty value is removed.
-    await call("terminal.label", { terminal: terminalId, labels: Object.fromEntries(Object.entries(tokens).map(([key, value]) => [`p3.${key}`, value ?? ""])) });
+    await call("terminal.label", { terminal: terminalId, labels: Object.fromEntries(Object.entries(tokens).map(([key, value]) => [`p3.${key}`, value ?? ""])) }, 1000);
   },
   async worktreeList(pi, request): Promise<WorktreeSource> {
     const cwd = request.cwd ?? process.cwd();

@@ -286,12 +286,13 @@ export function registerIndependentAgentTools(pi: ExtensionAPI, resolveModel: (c
       failure.stage = "agent_start"; failure.ids = { branch, paneId, workspaceId: newWorkspaceId };
       const agent = `i-${randomUUID().slice(0, 12)}`;
       const assignedSessionId = randomUUID();
+      const ownerSessionId = detectMux() === "core" ? ctx.sessionManager.getSessionId() : undefined;
       const startArgs = [...model, "--session-id", assignedSessionId, "--name", params.description];
       for (const delay of [150, 350, 750, 1500]) {
         await new Promise((resolve) => setTimeout(resolve, delay));
         try {
           // Core replaces the reserved placement with the started terminal's address.
-          paneId = (await mux().startAgent(pi, agent, paneId, startArgs))?.paneId ?? paneId;
+          paneId = (await mux().startAgent(pi, agent, paneId, startArgs, ownerSessionId))?.paneId ?? paneId;
           break;
         }
         catch (error) {
@@ -389,6 +390,9 @@ export function registerIndependentAgentTools(pi: ExtensionAPI, resolveModel: (c
           recordChild(self, target);
           // A single submission: ambiguous failure preserves paused/open intent, never retries.
           await mux().prompt(pi, work.executor.pane, [params.message, evidence.text].filter(Boolean).join("\n\n"));
+          if (detectMux() === "core") {
+            void mux().reportMetadata(pi, work.executor.pane, "pi-routing:owner", { owner: ctx.sessionManager.getSessionId() }).catch(() => undefined);
+          }
           work.status = "open";
         }
         work.updatedAt = Date.now(); writeBranchWork(work);

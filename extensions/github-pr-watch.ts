@@ -1,3 +1,4 @@
+import { GITHUB_WATCH_EVENT } from "./routing/activity-signals.ts";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { markBranchWorkMerged, removeMergedWorktrees } from "./routing/worktree-cleanup.ts";
 import { describeRunChanges, emptySnapshot, fetchRun, RUN_APPEAR_TIMEOUT_MS, queueRunRoutine, resolveRunId, runKey, snapshotOfRun, summarizeRun, takeRunRoutine, type RunSubscription } from "./github-pr-watch/runs.ts";
@@ -241,6 +242,7 @@ export default function githubPullRequestWatchExtension(pi: ExtensionAPI): void 
 
   const updateStatus = () => {
     if (!activeContext?.hasUI) return;
+    pi.events.emit(GITHUB_WATCH_EVENT, { prs: subscriptions.length, runs: runs.length });
     activeContext.ui.setStatus(
       "github-pr-watch",
       subscriptions.length || runs.length || pending.length
