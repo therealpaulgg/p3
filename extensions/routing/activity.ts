@@ -1,4 +1,5 @@
 import type { AgentActivityOutcome, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { activityKeywords, activitySummary } from "./activity-summary.ts";
 import { BASH_PENDING_EVENT, GITHUB_WATCH_EVENT } from "./activity-signals.ts";
 import { redactSensitiveText } from "../advisor/context.ts";
 import { getJevModel, scrub } from "./jev.ts";
@@ -60,7 +61,7 @@ function explicitWait(dependency: string, final: string, jobs: number): Intent |
 }
 
 export function registerActivity(pi: ExtensionAPI) {
-  const { backend, id } = selfIdentity();
+  const { backend, id, role } = selfIdentity();
   if (backend !== "core" || !id) return;
   let enabled = false;
   let generation = 0;
@@ -91,15 +92,32 @@ export function registerActivity(pi: ExtensionAPI) {
     });
     return writes;
   };
+  let headline = "", since = "", keywords = "";
+  const snapshot = () => {
+    if (!enabled || !displayed) return;
+    const waiting = displayed !== "done" && Object.hasOwn(intents, displayed);
+    void publish({ activity: waiting ? "waiting" : displayed, "activity-since": since, "activity-summary": headline,
+      "waiting-on": waiting ? displayed : null, attention: displayed === "user" ? "user" : null });
+  };
+  const summary = activitySummary(pi, text => {
+    if (headline === text) return;
+    headline = text;
+    snapshot();
+  }, async (ctx, text) => {
+    const fit = await classify(ctx, { keep: "The phrase still fits the latest work", change: "The focus materially changed" },
+      "Does the first line describe the latest action and subject? Prioritize latest and keywords over earlier tools, phase or title.", text);
+    return fit && fit === "keep";
+  });
   const render = () => {
     if (!enabled) return;
     const foreground = [...tools.values()].findLast(value => value !== undefined);
     const next = modal ? "user" : settled ?? foreground ?? phase;
     if (next === displayed) return;
     displayed = next;
-    const waiting = next !== "done" && Object.hasOwn(intents, next);
-    void publish({ activity: waiting ? "waiting" : next, "activity-since": String(Date.now()),
-      "waiting-on": waiting ? next : null, attention: next === "user" ? "user" : null });
+    since = String(Date.now());
+    headline = "";
+    summary.clear();
+    snapshot();
   };
   const pending = () => jobs ? "jobs" : subagents ? "subagents" : "idle";
   const refreshWait = () => {
@@ -115,11 +133,21 @@ export function registerActivity(pi: ExtensionAPI) {
     ({ prs, runs } = data as { prs: number; runs: number });
     refreshWait();
   });
-  pi.on("session_start", (_event, ctx) => { enabled = ctx.mode === "tui"; });
+  pi.on("session_start", (_event, ctx) => { enabled = ctx.mode === "tui"; summary.clear(true); });
+  pi.on("message_start", event => {
+    if (enabled && event.message.role === "user") { keywords = ""; summary.clear(true); }
+  });
+  pi.on("message_end", event => {
+    if (!enabled || modal || settled || event.message.role !== "assistant") return;
+    const part = event.message.content.findLast(part => part.type === "text");
+    keywords = part?.type === "text" ? activityKeywords(part.text) : "";
+  });
   pi.on("before_agent_start", event => { prompt = enabled && "prompt" in event ? event.prompt.slice(0, 1000) : ""; });
   pi.on("agent_start", (_event, ctx) => {
     if (!enabled) return;
     const current = ++generation;
+    keywords = "";
+    summary.clear(true);
     settled = undefined;
     outcome = undefined;
     final = "";
@@ -137,7 +165,7 @@ export function registerActivity(pi: ExtensionAPI) {
       });
     }, 1500).unref();
   });
-  pi.on("tool_execution_start", event => {
+  pi.on("tool_execution_start", (event, ctx) => {
     if (!enabled) return;
     const signal = toolPhase(event.toolName, event.args);
     tools.set(event.toolCallId, signal);
@@ -146,6 +174,10 @@ export function registerActivity(pi: ExtensionAPI) {
       if (signal !== "orchestrator") phase = signal;
     }
     render();
+    if (!modal && !settled && displayed && Object.hasOwn(phases, displayed) && !process.env.PI_SUBAGENT_MODE && role !== "helper") {
+      summary.tool(ctx, displayed, keywords, event.toolName, event.args);
+      keywords = "";
+    }
   });
   pi.on("tool_execution_end", event => {
     const previous = tools.get(event.toolCallId);
@@ -153,14 +185,14 @@ export function registerActivity(pi: ExtensionAPI) {
     if (event.toolName === "bash" && event.result?.structuredContent?.status === "running" && previous === phase) phase = "working";
     render();
   });
-  pi.on("ui_prompt_start", () => { modal = true; render(); });
+  pi.on("ui_prompt_start", () => { keywords = ""; modal = true; render(); });
   pi.on("ui_prompt_end", () => { modal = false; render(); });
   pi.on("turn_end", event => {
     if (!enabled || event.message.role !== "assistant") return;
     final = event.message.content.filter(part => part.type === "text").map(part => part.text).join("\n").trim().slice(-1000);
     outcome = event.outcome;
   });
-  pi.on("agent_before_settle", event => { outcome = event.outcome; });
+  pi.on("agent_before_settle", event => { summary.clear(); outcome = event.outcome; });
   pi.on("agent_settled", (event, ctx) => {
     if (!enabled) return;
     const current = ++generation;
@@ -188,13 +220,14 @@ export function registerActivity(pi: ExtensionAPI) {
   pi.on("session_shutdown", async event => {
     if (!enabled) return;
     enabled = false;
+    summary.clear();
     generation++;
     jobs = subagents = runs = prs = 0;
     modal = false;
     displayed = settled = "idle";
-    prompt = final = "";
+    prompt = final = keywords = "";
     tools.clear();
-    await publish({ activity: null, "activity-since": null, "waiting-on": null, attention: null,
+    await publish({ activity: null, "activity-summary": null, "activity-since": null, "waiting-on": null, attention: null,
       subagents: null, session: null, "session-id": null, ...(event.reason === "reload" ? {} : { owner: null }) });
   });
   return (count: number) => { subagents = count; refreshWait(); };

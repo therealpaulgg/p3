@@ -227,7 +227,7 @@ export const coreMux: Mux = {
     if (publishedSession.get(terminalId) === identity && (!startSource || startSource === "startup")) return;
     const labels: Record<string, string> = { [LABEL_SESSION]: sessionPath, [LABEL_SESSION_ID]: sessionId ?? "" };
     if (startSource) {
-      Object.assign(labels, { "p3.activity": "idle", "p3.activity-since": String(Date.now()), "p3.waiting-on": "", "p3.attention": "", "p3.subagents": "" });
+      Object.assign(labels, { "p3.activity": "idle", "p3.activity-summary": "", "p3.activity-since": String(Date.now()), "p3.waiting-on": "", "p3.attention": "", "p3.subagents": "" });
       if (["new", "resume", "fork"].includes(startSource)) labels["p3.owner"] = "";
       if (startSource === "startup" && !existsSync(sessionPath) && !process.env.PI_ROUTED_ASSIGNMENT_ID && !process.env.PI_ROUTING_MANIFEST) {
         const current = await call("terminal.get", { terminal: terminalId }, 1000).catch(() => undefined);
