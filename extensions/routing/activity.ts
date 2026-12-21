@@ -60,15 +60,24 @@ export function registerActivity(pi: ExtensionAPI) {
   let settled: Display | undefined = "idle";
   let modal = false;
   const tools = new Map<string, Display | undefined>();
-  let displayed: Display = "idle";
+  let displayed: Display | undefined = "idle";
   let writes = Promise.resolve();
   let revision = 0;
   const publish = (tokens: Record<string, string | null>) => {
     // Serialize socket writes and collapse superseded snapshots behind a slow request.
     const change = ++revision;
-    writes = writes.then(() => {
-      if (change === revision) return mux().reportMetadata(pi, id, "pi-routing:activity", tokens);
-    }).catch(() => undefined);
+    writes = writes.then(async () => {
+      if (change !== revision) return;
+      const send = () => mux().reportMetadata(pi, id, "pi-routing:activity", tokens);
+      try { await send(); }
+      catch {
+        if (!enabled || change !== revision) return;
+        await new Promise(resolve => setTimeout(resolve, 150));
+        if (!enabled || change !== revision) return;
+        try { await send(); }
+        catch { if (enabled && change === revision) displayed = undefined; }
+      }
+    });
     return writes;
   };
   const render = () => {
@@ -149,15 +158,19 @@ export function registerActivity(pi: ExtensionAPI) {
     else if (outcome === "error") settled = "failed";
     else if (!final || (jobs && process.env.PI_ROUTED_ASSIGNMENT_ID)) settled = pending();
     else {
-      const wait = /\b(?:waiting (?:on|for)|awaiting|blocked (?:on|by)|need (?:your|you to))\b/i.test(final);
-      if (wait && /\b(?:orchestrator|launching primary|parent agent)\b/i.test(final)) settled = "orchestrator";
-      else if (wait && /\b(?:peers?|workspace agents?)\b/i.test(final)) settled = "peers";
-      else if (wait && /\b(?:ci|checks?|workflow)\b/i.test(final)) settled = "ci";
-      else if (wait && /\b(?:pr|review|merge)\b/i.test(final)) settled = "pr";
-      else if (/\?\s*$/.test(final) || /\b(?:need (?:your|you to)|please (?:approve|confirm|choose))\b/i.test(final)) settled = "user";
-      else if (wait && !jobs && !subagents && (runs || prs)) settled = runs ? "ci" : "pr";
-      else settled = wait ? pending() : "done";
-      if (wait || /\?|\b(?:please|approval|decision|once|until|pending|blocked|respond|confirm|let me know)\b/i.test(final)) {
+      const dependency = final.match(/\b(?:waiting (?:on|for)|awaiting|blocked (?:on|by))\s+([^.;,!?\n]+)/i)?.[1];
+      const human = /\b(?:need (?:your|you to)|please (?:approve|confirm|choose)|let me know (?:which|what|whether|how))\b/i.test(final)
+        || /^your\b/i.test(dependency ?? "");
+      if (human) settled = "user";
+      else if (dependency && /\b(?:orchestrator|launching primary|parent agent)\b/i.test(dependency)) settled = "orchestrator";
+      else if (dependency && /\b(?:peers?|workspace agents?)\b/i.test(dependency)) settled = "peers";
+      else if (dependency && /\b(?:ci|checks?|workflow)\b/i.test(dependency)) settled = "ci";
+      else if (dependency && /\bbuild\b/i.test(dependency)) settled = jobs ? "jobs" : "ci";
+      else if (dependency && /\b(?:pr|review|merge)\b/i.test(dependency)) settled = "pr";
+      else if (/\?\s*$/.test(final)) settled = "user";
+      else if (dependency && !jobs && !subagents && (runs || prs)) settled = runs ? "ci" : "pr";
+      else settled = dependency ? pending() : "done";
+      if (!human && (dependency || /\?|\b(?:please|approval|decision|once|until|pending|blocked|respond|confirm|let me know)\b/i.test(final))) {
         void classify(ctx, intents, "What, if anything, actually blocks the assistant's next step in this final reply?", final).then(answer => {
           if (current !== generation || !answer) return;
           settled = answer;

@@ -388,11 +388,11 @@ export function registerIndependentAgentTools(pi: ExtensionAPI, resolveModel: (c
         } else {
           if (!["idle", "done", "blocked"].includes(executor.status)) throw new Error("Executor is already working; coordinate rather than submitting duplicate work");
           recordChild(self, target);
+          // A single submission: ambiguous failure preserves paused/open intent, never retries.
+          await mux().prompt(pi, work.executor.pane, [params.message, evidence.text].filter(Boolean).join("\n\n"));
           if (detectMux() === "core") {
             void mux().reportMetadata(pi, work.executor.pane, "pi-routing:owner", { owner: ctx.sessionManager.getSessionId() }).catch(() => undefined);
           }
-          // A single submission: ambiguous failure preserves paused/open intent, never retries.
-          await mux().prompt(pi, work.executor.pane, [params.message, evidence.text].filter(Boolean).join("\n\n"));
           work.status = "open";
         }
         work.updatedAt = Date.now(); writeBranchWork(work);
