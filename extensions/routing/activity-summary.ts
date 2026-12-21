@@ -54,7 +54,11 @@ export function activitySummary(pi: ExtensionAPI, update: (text: string) => void
     }
     const [model] = candidateModels(ctx, sessionNamingConfig(pi.getSettings?.()));
     if (!model || signal.aborted) return;
-    const text = await completeShortText(model, instructions, data, (m, c, o) => ctx.modelRegistry.complete(m, c, o), signal);
+    const text = await completeShortText(model, instructions, data, (m, context, options) => ctx.modelRegistry.complete(m, context, {
+      ...options,
+      ...(m.reasoning && { maxTokens: 256 }),
+      ...(m.api === "anthropic-messages" && { thinkingEnabled: false }),
+    }), signal);
     if (signal.aborted || !text || text.length > 100 || !/^[a-z]+ing(?: [a-z]+){4,9}$/i.test(text) || scrub(redactSensitiveText(text)) !== text) return;
     previous = text;
     update(text);
