@@ -144,17 +144,21 @@ function replyText(response: AssistantMessage): string {
 
 type Complete = (model: Model<any>, context: Context, options: Record<string, unknown>) => Promise<AssistantMessage>;
 
+export async function completeShortText(model: Model<any>, systemPrompt: string, prompt: string, complete: Complete, signal: AbortSignal) {
+  const response = await complete(model, {
+    systemPrompt,
+    messages: [{ role: "user", content: [{ type: "text", text: prompt }], timestamp: Date.now() }],
+  }, completionOptions(model, signal));
+  if (response.stopReason === "stop" || response.stopReason === "length") return replyText(response);
+}
+
 /** Asks each candidate in turn; returns the title, KEEP, or undefined when every model failed. */
 export async function requestTitle(models: Model<any>[], prompt: string, complete: Complete, signal: AbortSignal): Promise<string | undefined> {
   for (const model of models) {
     if (signal.aborted) return undefined;
     try {
-      const response = await complete(model, {
-        systemPrompt: SYSTEM_PROMPT,
-        messages: [{ role: "user", content: [{ type: "text", text: prompt }], timestamp: Date.now() }],
-      }, completionOptions(model, signal));
-      if (response.stopReason !== "stop" && response.stopReason !== "length") continue;
-      const text = replyText(response);
+      const text = await completeShortText(model, SYSTEM_PROMPT, prompt, complete, signal);
+      if (!text) continue;
       if (text.trim().toUpperCase().replace(/[^A-Z]/g, "") === KEEP) return KEEP;
       const title = cleanTitle(text);
       if (title) return title;
