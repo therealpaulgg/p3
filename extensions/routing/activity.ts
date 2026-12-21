@@ -48,6 +48,17 @@ function toolPhase(name: string, args: { command?: string }): Phase | "orchestra
   if (/\b(?:rg|grep|cat|ls|find|git (?:log|show|status))\b/.test(command)) return "investigating";
 }
 
+function explicitWait(dependency: string, final: string, jobs: number): Intent | undefined {
+  const target = dependency.replace(/^(?:the|my|our|your)\s+/i, "");
+  if (/^(?:orchestrator|launching primary|parent agent)\b/i.test(target)) return "orchestrator";
+  if (/^(?:peers?|workspace agents?)\b/i.test(target)) return "peers";
+  if (/^(?:ci|checks?|workflows?)\b/i.test(target)) return "ci";
+  if (/^build\b/i.test(target)) return jobs ? "jobs" : "ci";
+  if (/^(?:pr|pull request|review|merge)\b/i.test(target)) return "pr";
+  if (/^(?:you\b|your (?:approval|go[- ]ahead|decision|confirmation|input|answer|choice|permission|sign[- ]off)\b)/i.test(dependency)
+    || /\b(?:please (?:approve|confirm|choose)|let me know (?:which|what|whether|how))\b/i.test(final)) return "user";
+}
+
 export function registerActivity(pi: ExtensionAPI) {
   const { backend, id } = selfIdentity();
   if (backend !== "core" || !id) return;
@@ -158,19 +169,13 @@ export function registerActivity(pi: ExtensionAPI) {
     else if (outcome === "error") settled = "failed";
     else if (!final || (jobs && process.env.PI_ROUTED_ASSIGNMENT_ID)) settled = pending();
     else {
-      const dependency = final.match(/\b(?:waiting (?:on|for)|awaiting|blocked (?:on|by))\s+([^.;,!?\n]+)/i)?.[1];
-      const human = /\b(?:need (?:your|you to)|please (?:approve|confirm|choose)|let me know (?:which|what|whether|how))\b/i.test(final)
-        || /^your\b/i.test(dependency ?? "");
-      if (human) settled = "user";
-      else if (dependency && /\b(?:orchestrator|launching primary|parent agent)\b/i.test(dependency)) settled = "orchestrator";
-      else if (dependency && /\b(?:peers?|workspace agents?)\b/i.test(dependency)) settled = "peers";
-      else if (dependency && /\b(?:ci|checks?|workflow)\b/i.test(dependency)) settled = "ci";
-      else if (dependency && /\bbuild\b/i.test(dependency)) settled = jobs ? "jobs" : "ci";
-      else if (dependency && /\b(?:pr|review|merge)\b/i.test(dependency)) settled = "pr";
+      const dependency = final.match(/\b(?:waiting (?:on|for)|awaiting|blocked (?:on|by)|need(?= you(?:r)?\b))\s+([^.;,!?\n]+)/i)?.[1] ?? "";
+      const explicit = explicitWait(dependency, final, jobs);
+      if (explicit) settled = explicit;
       else if (/\?\s*$/.test(final)) settled = "user";
       else if (dependency && !jobs && !subagents && (runs || prs)) settled = runs ? "ci" : "pr";
       else settled = dependency ? pending() : "done";
-      if (!human && (dependency || /\?|\b(?:please|approval|decision|once|until|pending|blocked|respond|confirm|let me know)\b/i.test(final))) {
+      if (!explicit && (dependency || /\?|\b(?:please|approval|decision|once|until|pending|blocked|respond|confirm|let me know)\b/i.test(final))) {
         void classify(ctx, intents, "What, if anything, actually blocks the assistant's next step in this final reply?", final).then(answer => {
           if (current !== generation || !answer) return;
           settled = answer;
