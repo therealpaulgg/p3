@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { onLines, RELAY_READY, startPeerBridge, type BridgeEnds } from "./peer-bridge.ts";
+import { canMessage } from "./peer-links.ts";
 import { peerInboxPath } from "./peer-messages.ts";
 
 // The far end of a peer connection, started over ssh by openPeerBridge and alive only as long as it.
@@ -14,4 +15,8 @@ onLines(process.stdin, bridge.receive, stop);
 process.stdin.on("end", stop);
 process.stdout.on("error", stop);
 for (const signal of ["SIGHUP", "SIGINT", "SIGTERM"] as const) process.on(signal, stop);
+// The agent on this side disconnects by removing the link.
+setInterval(() => {
+  if (!canMessage({ pane: ends.local, terminal: ends.local }, { pane: ends.remote, terminal: ends.remote })) stop();
+}, 2000);
 process.stdout.write(`${RELAY_READY}\n`);

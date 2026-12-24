@@ -425,7 +425,8 @@ export function registerIndependentAgentTools(pi: ExtensionAPI, resolveModel: (c
     async execute(_id, params) {
       const { paneId } = await requirePane(pi);
       const bridged = [params.first, params.second].find((target) => bridges.has(target));
-      if (params.action === "disconnect" && bridged) {
+      const caller = bridged === params.first ? params.second : params.first;
+      if (params.action === "disconnect" && bridged && (await getAgent(caller)).paneId === paneId) {
         bridges.get(bridged)!();
         bridges.delete(bridged);
         return { content: [{ type: "text" as const, text: `Disconnected ${paneId} and ${bridged}.` }], details: { first: paneId, second: bridged } };
@@ -452,11 +453,14 @@ export function registerIndependentAgentTools(pi: ExtensionAPI, resolveModel: (c
             bridges.get(other.pane)?.();
             bridges.delete(other.pane);
             const self = `${userInfo().username}@${hostname().split(".")[0]}/${paneId}`;
+            const turn = directTurn;
+            directTurn = undefined; // before waiting for ssh, so a parallel call cannot open a second connection
             const close = await openPeerBridge({ local: paneId, remote: other.pane, task: params.task.trim() }, self, (reason) => {
               if (bridges.get(other.pane) !== close) return;
               bridges.delete(other.pane);
               if (activeContext?.hasUI) activeContext.ui.notify(`Lost the peer connection to ${other.pane}: ${reason}`, "warning");
-            });
+            }).catch((error) => { directTurn = turn; throw error; });
+            if (!activeContext) { close(); throw new Error("This session ended while connecting"); }
             bridges.set(other.pane, close);
           } else connectUserDirected(parent, other, params.task.trim());
           directTurn = undefined;
