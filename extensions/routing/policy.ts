@@ -27,7 +27,7 @@ export const routes: Record<RouteName, Route> = {
   astra: { label: "Astra", provider: "openai-codex", model: "gpt-6.3-astra", thinking: "medium", purpose: "Default for coding and demanding reasoning" },
   sol: { label: "Sol", provider: "openai-codex", model: "gpt-6.2-sol", thinking: "medium", purpose: "Standard coding and demanding reasoning" },
   luna: { label: "Luna", provider: "openai-codex", model: "gpt-6-luna", thinking: "high", purpose: "Exact, bounded, cheaply checkable work" },
-  opus: { label: "Opus", provider: "anthropic", model: "claude-opus-5-5", thinking: "medium", purpose: "Ambiguous, long-horizon, hard-to-check or consequential work" },
+  opus: { label: "Opus", provider: "anthropic", model: "claude-opus-5-6", thinking: "medium", purpose: "Ambiguous, long-horizon, hard-to-check or consequential work" },
   sonnet: { label: "Sonnet", provider: "anthropic", model: "claude-sonnet-5-5", thinking: "high", purpose: "Well-scoped coding and ordinary investigation" },
   haiku: { label: "Haiku", provider: "anthropic", model: "claude-haiku-5-5", thinking: "medium", purpose: "Exact, bounded, cheaply checkable work" },
 };
