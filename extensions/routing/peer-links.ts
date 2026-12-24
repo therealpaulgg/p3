@@ -6,7 +6,8 @@ import type { MuxAgent } from "./mux.ts";
 
 /** A Pi session (hashed ID) in a terminal. Ends of other machines, and links written by older versions, name no session. */
 export interface PeerIdentity { pane: string; terminal: string; session?: string }
-interface ChildLink { child: PeerIdentity; parent: PeerIdentity }
+/** `owner`: the parent's session ID, which the `p3.owner` label shows. */
+interface ChildLink { child: PeerIdentity; parent: PeerIdentity; owner?: string }
 interface SiblingLink { kind?: "sibling"; children: [PeerIdentity, PeerIdentity]; parent: PeerIdentity; task: string }
 interface UserLink { kind: "user-directed"; children: [PeerIdentity, PeerIdentity]; task: string }
 type Edge = SiblingLink | UserLink;
@@ -36,8 +37,13 @@ const edgeBetween = (a: PeerIdentity, b: PeerIdentity): Edge | undefined => {
   return edge?.children?.some((child) => same(child, a)) && edge.children.some((child) => same(child, b)) ? edge : undefined;
 };
 
-export function recordChild(parent: PeerIdentity, child: PeerIdentity): void {
-  write(childPath(child.pane), { parent, child } satisfies ChildLink);
+export function recordChild(parent: PeerIdentity, child: PeerIdentity, owner?: string): void {
+  write(childPath(child.pane), { parent, child, owner } satisfies ChildLink);
+}
+
+export function ownerOf(child: PeerIdentity): string | undefined {
+  const link = read<ChildLink>(childPath(child.pane));
+  return link && same(link.child, child) ? link.owner : undefined;
 }
 
 export function childOf(parent: PeerIdentity, child: PeerIdentity): boolean {
