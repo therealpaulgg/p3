@@ -73,7 +73,7 @@ const fixture = async (alreadyOpen = false) => {
   };
   routing(fake);
   const models = [
-    { provider: "anthropic", id: "claude-opus-5-5", name: "Opus", reasoning: true },
+    { provider: "anthropic", id: "claude-opus-5-6", name: "Opus", reasoning: true },
     { provider: "custom", id: "exact-model", name: "Exact", reasoning: false },
     { provider: "openai", id: "gpt-6.2-sol", name: "Sol", reasoning: true },
     { provider: "openai-codex", id: "gpt-6.2-sol", name: "Sol", reasoning: true },
@@ -90,7 +90,7 @@ const fixture = async (alreadyOpen = false) => {
 for (const [action, model, expected, thinking] of [
   ["create", undefined, "parent/inherited", "high"],
   ["open", undefined, "parent/inherited", "high"],
-  ["create", "opus", "anthropic/claude-opus-5-5", "medium"],
+  ["create", "opus", "anthropic/claude-opus-5-6", "medium"],
   ["open", "custom/exact-model", "custom/exact-model", "off"],
   ["create", "openai/gpt-6.2-sol", "openai/gpt-6.2-sol", "medium"],
   ["open", "openai-codex/gpt-6.2-sol", "openai-codex/gpt-6.2-sol", "medium"],
