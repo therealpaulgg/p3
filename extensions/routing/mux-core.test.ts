@@ -223,7 +223,7 @@ describe("peer agent placement on core", () => {
   let home: string;
   let savedHome: string | undefined;
   beforeEach(() => {
-    repo = join(temp, "repo");
+    repo = join(realpathSync(temp), "repo");
     mkdirSync(repo);
     git(repo, "init", "-q", "-b", "main");
     git(repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init");

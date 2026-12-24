@@ -35,7 +35,6 @@ export default function orchestrator(pi: ExtensionAPI) {
   function apply(ctx: ExtensionContext, on: boolean) {
     stopStatus?.();
     enabled = on;
-    direct = background = false;
     const tools = pi.getActiveTools();
     if (on !== tools.includes(PUBLISH)) pi.setActiveTools(on ? [...tools, PUBLISH] : tools.filter(name => name !== PUBLISH));
     if (!on) return;
@@ -60,8 +59,12 @@ export default function orchestrator(pi: ExtensionAPI) {
     };
   }
 
-  pi.on("session_start", (_event, ctx) => apply(ctx, orchestrating(ctx)));
-  pi.on("session_tree", (_event, ctx) => apply(ctx, orchestrating(ctx)));
+  const restore = (_event: unknown, ctx: ExtensionContext) => {
+    direct = background = false;
+    apply(ctx, orchestrating(ctx));
+  };
+  pi.on("session_start", restore);
+  pi.on("session_tree", restore);
   pi.on("session_shutdown", () => stopStatus?.());
   pi.registerCommand("orchestrator", {
     description: "Toggle quiet coordination in this Pi session",

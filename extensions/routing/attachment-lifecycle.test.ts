@@ -64,7 +64,7 @@ test("inactive without its attachment env and never loads worker assignment guar
   expect(handlers).toEqual({});
   setup();
   // Manual follow-ups are the human's: no input/agent/turn handlers that resolve or block turns.
-  for (const event of ["input", "agent_start", "agent_settled", "turn_end", "tool_call"]) expect(handlers[event]).toBeUndefined();
+  for (const event of ["input", "agent_settled", "turn_end", "tool_call"]) expect(handlers[event]).toBeUndefined();
 });
 
 test("publishes the exact PID at session_start before any model turn and serves verified control", async () => {

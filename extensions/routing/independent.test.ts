@@ -78,7 +78,7 @@ const fixture = async (alreadyOpen = false) => {
     { provider: "openai", id: "gpt-6.2-sol", name: "Sol", reasoning: true },
     { provider: "openai-codex", id: "gpt-6.2-sol", name: "Sol", reasoning: true },
   ];
-  const ctx: any = { cwd: temp, model: { provider: "parent", id: "inherited" }, modelRegistry: {
+  const ctx: any = { cwd: temp, sessionManager: { getSessionId: () => "parent-session" }, model: { provider: "parent", id: "inherited" }, modelRegistry: {
     find: (provider: string, id: string) => models.find((model) => model.provider === provider && model.id === id),
     getAll: () => models, hasConfiguredAuth: () => true,
   } };
@@ -132,7 +132,7 @@ for (const kind of ["unavailable", "ambiguous", "unauthenticated"] as const) {
 
 test("workspace_agent never substitutes another provider for an alias", async () => {
   const f = await fixture();
-  f.models.push({ provider: "openai", id: routes.sol.model, name: "Sol", reasoning: true });
+  f.models.splice(0, f.models.length, ...f.models.filter((model) => model.provider !== routes.sol.provider));
   const result = await f.launch({ model: "sol" });
   expect(result.isError).toBe(true);
   expect(result.content[0].text).toContain(`Model unavailable: ${routes.sol.provider}/${routes.sol.model}`);
