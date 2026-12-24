@@ -168,6 +168,11 @@ describe("workspace agents on Herdr Core", () => {
     expect(JSON.stringify(refused)).toContain("fresh interactive user request");
     handlers.get("input")!({ source: "interactive", text: "please resume" });
     handlers.get("before_agent_start")!({ prompt: "please resume" });
+    // Once the user has been answered, a queued background message continuing the same run has no approval.
+    handlers.get("message_end")!({ message: { role: "assistant", stopReason: "stop" } });
+    expect(JSON.stringify(await run("workspace_agent_control", { action: "resume", branch: "peer-four", message: "Continue" }))).toContain("fresh interactive user request");
+    handlers.get("input")!({ source: "interactive", text: "please resume" });
+    handlers.get("before_agent_start")!({ prompt: "please resume" });
     calls.length = 0;
     const resumed = await run("workspace_agent_control", { action: "resume", branch: "peer-four", message: "Continue" });
     expect(text(resumed)).toContain("Resumed peer-four");
@@ -179,6 +184,16 @@ describe("workspace agents on Herdr Core", () => {
     expect(sends.map((call) => call.params.text)).toEqual(["Continue"]);
     expect(resumed.details.work.executor).toMatchObject({ workspace: old.workspace, sessionId: old.sessionId });
     expect(resumed.details.work.executor.pane).not.toBe(old.pane);
+  });
+
+  test("a connected sibling that resumes an agent does not become its launching primary", async () => {
+    const child = (await run("workspace_agent", { action: "create", branch: "peer-five", description: "peer five", task: "Task" })).details.paneId as string;
+    terminals.set("t9", terminal("t9", { status: { state: "working" }, labels: { "herdr.space": "other", "p3.session": join(temp, "other.jsonl") } }));
+    const { childOf, connectUserDirected } = await import("./peer-links.ts");
+    connectUserDirected({ pane: "t9", terminal: "t9" }, { pane: child, terminal: child }, "review");
+    process.env.HC_TERMINAL_ID = "t9";
+    expect(text(await run("workspace_agent_control", { action: "resume", branch: "peer-five", message: "Continue" }))).toContain("Resumed");
+    expect(childOf({ pane: "t1", terminal: "t1" }, { pane: child, terminal: child })).toBe(true);
   });
 
   describe("close", () => {
