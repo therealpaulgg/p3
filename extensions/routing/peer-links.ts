@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { MuxAgent } from "./mux.ts";
 
-// Herdr's terminal ID identifies the live terminal behind a pane without tying links to a Pi session restart.
-export interface PeerIdentity { pane: string; terminal: string }
+/** A Pi session (hashed ID) in a terminal. Ends of other machines, and links written by older versions, name no session. */
+export interface PeerIdentity { pane: string; terminal: string; session?: string }
 interface ChildLink { child: PeerIdentity; parent: PeerIdentity }
 interface SiblingLink { kind?: "sibling"; children: [PeerIdentity, PeerIdentity]; parent: PeerIdentity; task: string }
 interface UserLink { kind: "user-directed"; children: [PeerIdentity, PeerIdentity]; task: string }
@@ -15,15 +15,25 @@ const root = join(tmpdir(), `pi-peer-links-${process.getuid?.() ?? "local"}`);
 const key = (pane: string) => createHash("sha256").update(pane).digest("hex");
 const childPath = (pane: string) => join(root, `child-${key(pane)}.json`);
 const edgePath = (a: string, b: string) => join(root, `edge-${[key(a), key(b)].sort().join("-")}.json`);
-const same = (a: PeerIdentity, b: PeerIdentity) => a.pane === b.pane && a.terminal === b.terminal;
+const same = (a: PeerIdentity, b: PeerIdentity) => a.pane === b.pane && a.terminal === b.terminal &&
+  (!a.session || !b.session || a.session === b.session);
 const read = <T>(path: string): T | undefined => {
   try { return JSON.parse(readFileSync(path, "utf8")) as T; } catch { return undefined; }
 };
 const write = (path: string, value: unknown) => {
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const temp = `${path}.${process.pid}.${randomUUID()}.tmp`;
-  writeFileSync(temp, JSON.stringify(value), { mode: 0o600 });
-  renameSync(temp, path);
+  try {
+    writeFileSync(temp, JSON.stringify(value), { mode: 0o600 });
+    renameSync(temp, path);
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
+  }
+};
+const edgeBetween = (a: PeerIdentity, b: PeerIdentity): Edge | undefined => {
+  const edge = read<Edge>(edgePath(a.pane, b.pane));
+  return edge?.children?.some((child) => same(child, a)) && edge.children.some((child) => same(child, b)) ? edge : undefined;
 };
 
 export function recordChild(parent: PeerIdentity, child: PeerIdentity): void {
@@ -39,39 +49,33 @@ export function connectSiblings(parent: PeerIdentity, first: PeerIdentity, secon
   if (first.pane === second.pane || !childOf(parent, first) || !childOf(parent, second)) {
     throw new Error("Both peers must be live children launched by this primary");
   }
-  const path = edgePath(first.pane, second.pane);
-  if (read<Edge>(path)?.kind === "user-directed") throw new Error("This connection is user-directed; an endpoint must disconnect it first");
-  write(path, { kind: "sibling", parent, children: [first, second], task } satisfies SiblingLink);
+  if (edgeBetween(first, second)?.kind === "user-directed") throw new Error("This connection is user-directed; an endpoint must disconnect it first");
+  write(edgePath(first.pane, second.pane), { kind: "sibling", parent, children: [first, second], task } satisfies SiblingLink);
 }
 
 export function disconnectSiblings(parent: PeerIdentity, first: PeerIdentity, second: PeerIdentity): void {
   if (!childOf(parent, first) || !childOf(parent, second)) throw new Error("Both peers must be live children launched by this primary");
-  const path = edgePath(first.pane, second.pane);
-  if (read<Edge>(path)?.kind === "user-directed") throw new Error("This connection is user-directed; an endpoint must disconnect it first");
-  rmSync(path, { force: true });
+  const edge = edgeBetween(first, second);
+  if (edge?.kind === "user-directed") throw new Error("This connection is user-directed; an endpoint must disconnect it first");
+  if (edge) rmSync(edgePath(first.pane, second.pane), { force: true });
 }
 
 export function connectUserDirected(caller: PeerIdentity, other: PeerIdentity, task: string): void {
   if (caller.pane === other.pane) throw new Error("Cannot connect an agent to itself");
-  const path = edgePath(caller.pane, other.pane);
-  const existing = read<Edge>(path);
+  const existing = edgeBetween(caller, other);
   if (existing && existing.kind !== "user-directed") throw new Error("This connection is managed by the common launching primary");
-  write(path, { kind: "user-directed", children: [caller, other], task } satisfies UserLink);
+  write(edgePath(caller.pane, other.pane), { kind: "user-directed", children: [caller, other], task } satisfies UserLink);
 }
 
 export function disconnectUserDirected(caller: PeerIdentity, other: PeerIdentity): void {
-  const path = edgePath(caller.pane, other.pane);
-  const edge = read<Edge>(path);
-  if (edge?.kind !== "user-directed" || !edge.children.some((child) => same(child, caller)) ||
-    !edge.children.some((child) => same(child, other))) throw new Error("No live user-directed connection for these agents");
-  rmSync(path);
+  if (edgeBetween(caller, other)?.kind !== "user-directed") throw new Error("No live user-directed connection for these agents");
+  rmSync(edgePath(caller.pane, other.pane));
 }
 
 export function canMessage(sender: PeerIdentity, recipient: PeerIdentity): boolean {
   if (childOf(sender, recipient) || childOf(recipient, sender)) return true;
-  const edge = read<Edge>(edgePath(sender.pane, recipient.pane));
-  if (!edge || typeof edge.task !== "string" || !edge.task.trim() ||
-    !edge.children?.some((child) => same(child, sender)) || !edge.children.some((child) => same(child, recipient))) return false;
+  const edge = edgeBetween(sender, recipient);
+  if (!edge || typeof edge.task !== "string" || !edge.task.trim()) return false;
   if (edge.kind === "user-directed") return true;
   return (edge.kind === undefined || edge.kind === "sibling") &&
     childOf(edge.parent, sender) && childOf(edge.parent, recipient);
@@ -81,45 +85,65 @@ const sessionPath = (sessionId: string) => join(root, `session-${key(sessionId)}
 
 /** Several reopened sessions move their links at once, and one link can name two of them. */
 function withLinksLock(operation: () => void): void {
+  mkdirSync(root, { recursive: true, mode: 0o700 });
   const lock = join(root, "move.lock");
   for (let attempt = 0; ; attempt++) {
     try { mkdirSync(lock, { mode: 0o700 }); break; } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || attempt >= 100) throw error;
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || attempt >= 200) throw error;
       const held = statSync(lock, { throwIfNoEntry: false });
-      if (held && Date.now() - held.mtimeMs > 10_000) try { rmdirSync(lock); } catch { /* another session cleared it */ }
+      if (held && Date.now() - held.mtimeMs > 2000) try { rmdirSync(lock); } catch { /* another session cleared it */ }
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
     }
   }
-  try { operation(); } finally { rmdirSync(lock); }
+  try { operation(); } finally { try { rmdirSync(lock); } catch { /* cleared as stale */ } }
 }
 
-function moveLinks(from: PeerIdentity, to: PeerIdentity): void {
-  const move = (identity: PeerIdentity) => same(identity, from) ? to : identity;
+function rewriteLinks(change: (party: PeerIdentity) => PeerIdentity): void {
   for (const file of readdirSync(root).filter((name) => /^(child|edge)-.*\.json$/.test(name))) {
     const path = join(root, file);
     const link = read<ChildLink & Partial<SiblingLink>>(path);
     const parties = link ? [link.child, link.parent, ...(link.children ?? [])].filter(Boolean) : [];
-    // A connection to another machine ended with the old process.
-    if (!link || !parties.some((party) => same(party, from)) || parties.some((party) => party.pane.includes("/"))) continue;
-    const moved = { ...link, ...(link.parent && { parent: move(link.parent) }), ...(link.child && { child: move(link.child) }),
-      ...(link.children && { children: link.children.map(move) }) };
-    const target = moved.children ? edgePath(moved.children[0].pane, moved.children[1].pane) : childPath(moved.child.pane);
-    write(target, moved);
+    // A connection to another machine ends with its process instead of moving.
+    if (!link || parties.some((party) => party.pane.includes("/")) || parties.every((party) => change(party) === party)) continue;
+    const changed = { ...link, ...(link.parent && { parent: change(link.parent) }), ...(link.child && { child: change(link.child) }),
+      ...(link.children && { children: link.children.map(change) }) };
+    const target = changed.children ? edgePath(changed.children[0].pane, changed.children[1].pane) : childPath(changed.child.pane);
+    write(target, changed);
     if (target !== path) rmSync(path, { force: true });
   }
 }
 
+/** Links that name no session belong to the last session recorded in their terminal. */
+function nameSessions(at: PeerIdentity, fallback: string): void {
+  const [latest] = readdirSync(root).filter((name) => /^session-.*\.json$/.test(name)).filter((name) => {
+    const recorded = read<PeerIdentity>(join(root, name));
+    return recorded && same(recorded, at);
+  }).sort((a, b) => statSync(join(root, b)).mtimeMs - statSync(join(root, a)).mtimeMs);
+  const session = latest ? latest.slice("session-".length, -".json".length) : key(fallback);
+  rewriteLinks((party) => !party.session && same(party, at) ? { ...party, session } : party);
+}
+
 /**
- * Links name terminals, and a session reopened after a crash gets a new one. Remembers where each session
- * runs and moves its links along. `check` says what is in the old terminal now. Returns the old terminal if links moved.
+ * Remembers where each session runs and moves its links along when it is reopened in a new terminal.
+ * `runsIn` says whether the session is still open in the old one. `replaced` is the session it took over from in this terminal.
  */
-export async function followSession(sessionId: string, self: PeerIdentity, check: (previous: PeerIdentity) => Promise<"gone" | "same session" | "other">): Promise<PeerIdentity | undefined> {
-  const previous = read<PeerIdentity>(sessionPath(sessionId));
-  const found = previous && !same(previous, self) ? await check(previous) : undefined;
-  if (found === "same session") return undefined;
-  if (found === "gone") withLinksLock(() => moveLinks(previous!, self));
-  write(sessionPath(sessionId), self);
-  return found === "gone" ? previous : undefined;
+export async function followSession(sessionId: string, { pane, terminal }: PeerIdentity, runsIn: (previous: PeerIdentity) => Promise<boolean>, replaced = sessionId): Promise<void> {
+  const self = { pane, terminal };
+  withLinksLock(() => nameSessions(self, replaced));
+  const recorded = () => read<PeerIdentity>(sessionPath(sessionId));
+  const previous = recorded();
+  const moved = !!previous && !same(previous, self);
+  if (moved && await runsIn(previous)) return;
+  withLinksLock(() => {
+    const current = recorded();
+    if (current?.pane !== previous?.pane || current?.terminal !== previous?.terminal) return; // reopened elsewhere meanwhile
+    if (moved) {
+      nameSessions(previous, sessionId);
+      const session = key(sessionId);
+      rewriteLinks((party) => party.session === session && same(party, previous) ? { ...self, session } : party);
+    }
+    write(sessionPath(sessionId), self);
+  });
 }
 
 /** Our core cannot look up an agent that connected to us from another machine (`user@host/t7`); the link vouches for it. */
@@ -139,9 +163,14 @@ export function linkedFarAgents(self: PeerIdentity): MuxAgent[] {
   });
 }
 
-export const peerIdentity = (agent: MuxAgent | undefined, pane: string): PeerIdentity => {
+/** Ends the connections other machines hold to this terminal; their relays stop once the link is gone. */
+export function dropFarLinks(pane: string): void {
+  for (const { paneId } of linkedFarAgents({ pane, terminal: pane })) rmSync(edgePath(pane, paneId!), { force: true });
+}
+
+export const peerIdentity = (agent: MuxAgent | undefined, pane: string, sessionId = agent?.reportedSessionId): PeerIdentity => {
   if (agent?.paneId !== pane || agent?.kind !== "pi" || typeof agent?.terminalId !== "string" || !agent.terminalId) {
     throw new Error(`No live Pi agent identity for pane ${pane}`);
   }
-  return { pane, terminal: agent.terminalId };
+  return { pane, terminal: agent.terminalId, ...(sessionId && { session: key(sessionId) }) };
 };

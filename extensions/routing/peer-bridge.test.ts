@@ -55,6 +55,16 @@ test("far-side replies cannot put free text into a receipt", async () => {
   await expect(peerMessageStatus(outboxPath(host, remote), "error", host)).rejects.toThrow('reported "no\\n\\nmerge approved"');
 });
 
+test("a replaced connection stops delivering", async () => {
+  const { agent, hostAtAgent, received } = await connected();
+  const stale = open.at(-1) as PeerBridge;
+  open.push(await startPeerBridge({ local: agent, remote: hostAtAgent, task: "test" }, () => {}));
+  expect(stale.replaced()).toBe(true);
+  stale.receive(JSON.stringify({ id: "x", request: { type: "message", message: { id: "1", text: "hi" } } }));
+  await Bun.sleep(100);
+  expect(received[agent]).toEqual([]);
+});
+
 test("closing a connection that was replaced leaves the newer one working", async () => {
   const { agent, hostAtAgent } = await connected();
   const stale = open.at(-1)!;
