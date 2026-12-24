@@ -187,9 +187,11 @@ export function registerIndependentAgentTools(pi: ExtensionAPI, resolveModel: (c
     if (!previous) return;
     for (const { repo, branch, executor } of listBranchWork()) {
       if (executor.sessionId !== sessionId || executor.pane !== previous.pane) continue;
+      // Closing this work closes its whole space, so a session reopened in another space must not claim that one.
+      if (self.workspaceId !== executor.workspace) continue;
       await withBranchWorkLock(repo, branch, async () => {
         const work = readBranchWork(repo, branch)!;
-        work.executor = { ...work.executor, agent: self.name ?? paneId, pane: paneId, terminal: self.terminalId!, workspace: self.workspaceId ?? work.executor.workspace };
+        work.executor = { ...work.executor, agent: self.name ?? paneId, pane: paneId, terminal: self.terminalId! };
         writeBranchWork(work);
       });
     }
