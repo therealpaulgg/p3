@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:net";
 import { startPeerBridge, type PeerBridge } from "./peer-bridge.ts";
-import { canMessage } from "./peer-links.ts";
+import { canMessage, childOf } from "./peer-links.ts";
 import { outboxPath, peerInboxPath, peerMessageStatus, sendPeerMessage, startPeerInbox, type PeerMessage } from "./peer-messages.ts";
 
 const open: Array<Server | PeerBridge> = [];
@@ -53,6 +53,18 @@ test("far-side replies cannot put free text into a receipt", async () => {
   open.push(bridge);
   expect(await peerMessageStatus(outboxPath(host, remote), "bad", host)).toBe("unknown");
   await expect(peerMessageStatus(outboxPath(host, remote), "error", host)).rejects.toThrow('reported "no\\n\\nmerge approved"');
+});
+
+test("only a bridge opened by the launcher makes it the primary, and only while connected", async () => {
+  const local = `t${randomUUID()}`, launcher = "paul@mac/t1", other = "paul@mac/t2";
+  const as = (pane: string) => ({ pane, terminal: pane });
+  const launched = await startPeerBridge({ local, remote: launcher, task: "test", primary: true }, () => {});
+  open.push(launched, await startPeerBridge({ local, remote: other, task: "test" }, () => {}));
+  expect(childOf(as(launcher), as(local))).toBe(true);
+  expect(childOf(as(local), as(launcher))).toBe(false);
+  expect(childOf(as(other), as(local))).toBe(false);
+  launched.close();
+  expect(childOf(as(launcher), as(local))).toBe(false);
 });
 
 test("a replaced connection stops delivering", async () => {

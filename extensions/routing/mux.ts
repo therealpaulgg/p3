@@ -53,8 +53,8 @@ export interface WorkerLaunchProgress { stage: string; attempted: boolean; start
  */
 export interface CreateTabOptions { workspaceId: string; cwd: string; label: string; env?: Record<string, string>; focus: boolean; /** Core only: extra terminal labels. */ labels?: Record<string, string> }
 export interface WorktreeSource { repoRoot: string; sourceWorkspaceId?: string }
-/** `reuseSpace` (core only): place the agent in this recorded space instead of a new one. */
-export interface WorktreeRequest { workspaceId?: string; cwd?: string; branch?: string; path?: string; label?: string; reuseSpace?: string }
+/** Core only: `reuseSpace` places the agent in this recorded space instead of a new one; `machine` is where the repository is. */
+export interface WorktreeRequest { machine?: string; workspaceId?: string; cwd?: string; branch?: string; path?: string; label?: string; reuseSpace?: string }
 export interface WorktreePlacement { workspaceId: string; rootPaneId: string; worktreePath: string; alreadyOpen: boolean }
 
 /**
@@ -78,7 +78,7 @@ export interface Mux {
   closePane(pi: ExtensionAPI, paneId: string): Promise<void>;
   closeTab(pi: ExtensionAPI, tabId: string): Promise<void>;
   /** Core cannot close a space: closing every terminal in it is how the App drops it. */
-  closeWorkspace(pi: ExtensionAPI, workspaceId: string): Promise<void>;
+  closeWorkspace(pi: ExtensionAPI, workspaceId: string, machine?: string): Promise<void>;
   createTab(pi: ExtensionAPI, options: CreateTabOptions): Promise<{ paneId?: string; tabId?: string }>;
   /**
    * Allocate and start a routed Pi worker. Resolves once the process is started (the TUI also returns the
@@ -88,7 +88,7 @@ export interface Mux {
   reportSession(pi: ExtensionAPI, paneId: string, sessionPath: string, sequence: number, startSource?: string, sessionId?: string): Promise<void>;
   /** String values set a token; null clears it. */
   reportMetadata(pi: ExtensionAPI, paneId: string, source: string, tokens: Record<string, string | null>): Promise<void>;
-  worktreeList(pi: ExtensionAPI, request: { cwd?: string; workspaceId?: string }): Promise<WorktreeSource>;
+  worktreeList(pi: ExtensionAPI, request: { cwd?: string; workspaceId?: string; machine?: string }): Promise<WorktreeSource>;
   worktreeOpen(pi: ExtensionAPI, action: "create" | "open", request: WorktreeRequest): Promise<WorktreePlacement>;
 }
 

@@ -4,18 +4,17 @@ import { onLines, quoteFar, RELAY_READY, startPeerBridge, type BridgeEnds, type 
 
 const RELAY = "~/.pi/agent/git/github.com/therealpaulgg/p3/extensions/routing/peer-relay.ts";
 
-async function sshTarget(address: string): Promise<string> {
-  const name = address.slice(0, address.indexOf("/"));
+export async function sshTarget(name: string): Promise<string> {
   const { machines } = await requestCore("machine.list", {});
   const machine = machines.find((entry: { name: string }) => entry.name === name);
   if (!machine || machine.via) throw new Error(`${name} is not a machine Herdr Core reaches over ssh`);
   return machine.target;
 }
 
-/** Connects a local agent to `ends.remote` (`machine/t7`). `self` is how the far agent addresses this one. */
-export async function openPeerBridge(ends: BridgeEnds, self: string, onClose: (reason: string) => void): Promise<() => void> {
-  const target = await sshTarget(ends.remote);
-  const far: BridgeEnds = { local: ends.remote.slice(ends.remote.indexOf("/") + 1), remote: self, task: ends.task };
+/** Connects a local agent to `ends.remote` (`machine/t7`). `self` is how the far agent addresses this one, which may have `launched` it. */
+export async function openPeerBridge(ends: BridgeEnds, self: string, launched: boolean, onClose: (reason: string) => void): Promise<() => void> {
+  const target = await sshTarget(ends.remote.slice(0, ends.remote.indexOf("/")));
+  const far: BridgeEnds = { local: ends.remote.slice(ends.remote.indexOf("/") + 1), remote: self, task: ends.task, primary: launched };
   const encoded = Buffer.from(JSON.stringify(far)).toString("base64url");
   const child = spawn("ssh", [
     "-T", "-a", "-x", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "ClearAllForwardings=yes",

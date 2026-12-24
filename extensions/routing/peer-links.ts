@@ -9,7 +9,8 @@ export interface PeerIdentity { pane: string; terminal: string; session?: string
 /** `owner`: the parent's session ID, which the `p3.owner` label shows. */
 interface ChildLink { child: PeerIdentity; parent: PeerIdentity; owner?: string }
 interface SiblingLink { kind?: "sibling"; children: [PeerIdentity, PeerIdentity]; parent: PeerIdentity; task: string }
-interface UserLink { kind: "user-directed"; children: [PeerIdentity, PeerIdentity]; task: string }
+/** `primary`: the end on another machine that launched the other one. */
+interface UserLink { kind: "user-directed"; primary?: string; children: [PeerIdentity, PeerIdentity]; task: string }
 type Edge = SiblingLink | UserLink;
 
 const root = join(tmpdir(), `pi-peer-links-${process.getuid?.() ?? "local"}`);
@@ -48,7 +49,9 @@ export function ownerOf(child: PeerIdentity): string | undefined {
 
 export function childOf(parent: PeerIdentity, child: PeerIdentity): boolean {
   const link = read<ChildLink>(childPath(child.pane));
-  return !!link && same(link.parent, parent) && same(link.child, child);
+  if (link && same(link.parent, parent) && same(link.child, child)) return true;
+  const edge = edgeBetween(parent, child);
+  return edge?.kind === "user-directed" && edge.primary === parent.pane;
 }
 
 export function connectSiblings(parent: PeerIdentity, first: PeerIdentity, second: PeerIdentity, task: string): void {
@@ -66,11 +69,11 @@ export function disconnectSiblings(parent: PeerIdentity, first: PeerIdentity, se
   if (edge) rmSync(edgePath(first.pane, second.pane), { force: true });
 }
 
-export function connectUserDirected(caller: PeerIdentity, other: PeerIdentity, task: string): void {
+export function connectUserDirected(caller: PeerIdentity, other: PeerIdentity, task: string, primary?: string): void {
   if (caller.pane === other.pane) throw new Error("Cannot connect an agent to itself");
   const existing = edgeBetween(caller, other);
   if (existing && existing.kind !== "user-directed") throw new Error("This connection is managed by the common launching primary");
-  write(edgePath(caller.pane, other.pane), { kind: "user-directed", children: [caller, other], task } satisfies UserLink);
+  write(edgePath(caller.pane, other.pane), { kind: "user-directed", children: [caller, other], task, primary } satisfies UserLink);
 }
 
 export function disconnectUserDirected(caller: PeerIdentity, other: PeerIdentity): void {
@@ -109,8 +112,8 @@ function rewriteLinks(change: (party: PeerIdentity) => PeerIdentity): void {
     const path = join(root, file);
     const link = read<ChildLink & Partial<SiblingLink>>(path);
     const parties = link ? [link.child, link.parent, ...(link.children ?? [])].filter(Boolean) : [];
-    // A connection to another machine ends with its process instead of moving.
-    if (!link || parties.some((party) => party.pane.includes("/")) || parties.every((party) => change(party) === party)) continue;
+    // A connection to another machine ends with its process instead of moving. Having launched an agent there does not.
+    if (!link || link.children?.some((party) => party.pane.includes("/")) || parties.every((party) => change(party) === party)) continue;
     const changed = { ...link, ...(link.parent && { parent: change(link.parent) }), ...(link.child && { child: change(link.child) }),
       ...(link.children && { children: link.children.map(change) }) };
     const target = changed.children ? edgePath(changed.children[0].pane, changed.children[1].pane) : childPath(changed.child.pane);

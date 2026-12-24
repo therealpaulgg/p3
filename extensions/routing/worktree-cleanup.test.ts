@@ -5,8 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import githubPullRequestWatchExtension from "../github-pr-watch.ts";
 import { readBranchWork, writeBranchWork, type BranchWork } from "./branch-work.ts";
+import { setCoreTestTransportForTests } from "./core-socket.ts";
 import { setMuxForTests, type Mux } from "./mux.ts";
-import { markBranchWorkMerged, removeMergedWorktrees } from "./worktree-cleanup.ts";
+import { markBranchWorkMerged, removeMergedWorktrees, removeWorktree } from "./worktree-cleanup.ts";
 
 const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
 let temp: string;
@@ -63,6 +64,7 @@ beforeEach(() => {
 afterEach(() => {
   for (const child of children) child.kill();
   setMuxForTests();
+  setCoreTestTransportForTests();
   if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
   rmSync(temp, { recursive: true, force: true });
 });
@@ -74,6 +76,29 @@ const kept = async () => {
 };
 
 describe("removing merged worktrees", () => {
+  test("checks and removes a worktree on another machine there, with the same refusals", async () => {
+    const machines: unknown[] = [];
+    setCoreTestTransportForTests(async (method, { argv, on }: any) => {
+      expect(method).toBe("machine.exec");
+      machines.push(on);
+      const result = argv[0] === "lsof" ? { status: 0, stdout: "n/\n", stderr: "" } : spawnSync(argv[0], argv.slice(1), { encoding: "utf8" });
+      const data = (text: string) => Buffer.from(text).toString("base64");
+      return { code: result.status, stdout: data(result.stdout), stderr: data(result.stderr), timed_out: false, truncated: false };
+    });
+    const local: any = { exec: async () => { throw new Error("ran on this machine"); } };
+    writeBranchWork(record({ status: "removed" }));
+    const work = record({ machine: "box", repo: `box:${join(main, ".git")}` });
+    writeFileSync(join(worktree, "wip.txt"), "x");
+    expect(await removeWorktree(local, work)).toBe("uncommitted changes");
+    rmSync(join(worktree, "wip.txt"));
+    agents = [{ paneId: "box/t9", raw: { cwd: worktree } }];
+    expect(await removeWorktree(local, work)).toBe("a live agent, pane or process is using it");
+    agents = [{ paneId: "t9", raw: { cwd: worktree } }]; // the same path on this machine
+    expect(await removeWorktree(local, work)).toBeUndefined();
+    expect(existsSync(worktree)).toBe(false);
+    expect(new Set(machines)).toEqual(new Set(["box"]));
+  });
+
   test("removes a clean, pushed, unoccupied worktree, deletes its branch and marks the record", async () => {
     await removeMergedWorktrees(fakePi);
     expect(existsSync(worktree)).toBe(false);

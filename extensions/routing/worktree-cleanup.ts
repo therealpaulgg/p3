@@ -3,6 +3,7 @@ import { sep } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { listBranchWork, readBranchWork, withBranchWorkLock, writeBranchWork, type BranchWork } from "./branch-work.ts";
 import { mux } from "./mux.ts";
+import { machineOf, onMachine } from "./remote.ts";
 
 export const real = (path: string) => { try { return realpathSync(path); } catch { return path; } };
 export const within = (parent: string, child: string) => child === parent || child.startsWith(parent + sep);
@@ -14,17 +15,18 @@ const git = async (pi: ExtensionAPI, cwd: string, args: string[]): Promise<strin
 };
 
 /** Paths of the repository's registered worktrees; the first is the main checkout. */
-const registeredWorktrees = async (pi: ExtensionAPI, cwd: string) =>
-  (await git(pi, cwd, ["worktree", "list", "--porcelain"])).split("\n").filter((line) => line.startsWith("worktree ")).map((line) => real(line.slice(9)));
+const registeredWorktrees = async (pi: ExtensionAPI, { worktree, machine }: BranchWork) =>
+  (await git(pi, worktree, ["worktree", "list", "--porcelain"])).split("\n").filter((line) => line.startsWith("worktree ")).map((line) => machine ? line.slice(9) : real(line.slice(9)));
 
 /** A live process or Herdr agent with its cwd in the checkout. Unverifiable counts as occupied. */
-async function occupied(pi: ExtensionAPI, path: string): Promise<boolean> {
+async function occupied(pi: ExtensionAPI, { worktree: path, machine }: BranchWork): Promise<boolean> {
   try {
+    const at = (cwd: string) => within(path, machine ? cwd : real(cwd));
     const agents = await mux().listAgents(pi);
-    if (!agents || agents.some((agent) => typeof agent.raw?.cwd === "string" && within(path, real(agent.raw.cwd)))) return true;
+    if (!agents || agents.some((agent) => machineOf(agent.paneId) === machine && typeof agent.raw?.cwd === "string" && at(agent.raw.cwd))) return true;
     const lsof = await pi.exec("lsof", ["-a", "-d", "cwd", "-Fn"], { timeout: 30_000 });
-    const cwds = lsof.stdout.split("\n").filter((line) => line.startsWith("n")).map((line) => real(line.slice(1)));
-    return !cwds.length || cwds.some((cwd) => within(path, cwd));
+    const cwds = lsof.stdout.split("\n").filter((line) => line.startsWith("n")).map((line) => line.slice(1));
+    return !cwds.length || cwds.some(at);
   } catch { return true; }
 }
 
@@ -36,18 +38,19 @@ async function mergedIntoPr(pi: ExtensionAPI, path: string, oid?: string): Promi
 }
 
 /** Why the checkout must stay (or, when safe, whether the merged PR head proves it fully merged). */
-async function blocker(pi: ExtensionAPI, work: BranchWork, checkOccupied = true): Promise<{ reason?: string; proven?: boolean }> {
+async function blocker(local: ExtensionAPI, work: BranchWork, checkOccupied = true): Promise<{ reason?: string; proven?: boolean }> {
+  const pi = onMachine(local, work.machine);
   const path = work.worktree;
-  if (!existsSync(path)) return { reason: "checkout is missing" };
+  if (work.machine ? (await pi.exec("test", ["-d", path])).code !== 0 : !existsSync(path)) return { reason: "checkout is missing" };
   if (await git(pi, path, ["symbolic-ref", "--quiet", "--short", "HEAD"]) !== work.branch) return { reason: "checkout is on another branch" };
-  const [main, ...linked] = await registeredWorktrees(pi, path);
+  const [main, ...linked] = await registeredWorktrees(pi, work);
   if (main === path || !linked.includes(path)) return { reason: "not a linked worktree" };
   if (linked.some((other) => other !== path && within(path, other))) return { reason: "another worktree is nested inside it" };
   if (await git(pi, path, ["status", "--porcelain"])) return { reason: "uncommitted changes" };
   const proven = await mergedIntoPr(pi, path, work.mergedHeadOid);
   if (!proven && await git(pi, path, ["log", "HEAD", "--not", "--remotes", "--oneline"])) return { reason: "unpushed commits" };
   if (await git(pi, path, ["submodule", "foreach", "--quiet", "--recursive", "git status --porcelain"])) return { reason: "submodules are not clean" };
-  if (checkOccupied && await occupied(pi, path)) return { reason: "a live agent, pane or process is using it" };
+  if (checkOccupied && await occupied(pi, work)) return { reason: "a live agent, pane or process is using it" };
   return { proven };
 }
 
@@ -57,10 +60,11 @@ export async function removalBlocker(pi: ExtensionAPI, work: BranchWork): Promis
 }
 
 /** Remove a record's checkout, then its branch. Returns the blocker, or undefined once removed. */
-export async function removeWorktree(pi: ExtensionAPI, work: BranchWork): Promise<string | undefined> {
-  const { reason, proven } = await blocker(pi, work);
+export async function removeWorktree(local: ExtensionAPI, work: BranchWork): Promise<string | undefined> {
+  const { reason, proven } = await blocker(local, work);
   if (reason) return reason;
-  const main = (await registeredWorktrees(pi, work.worktree))[0]!;
+  const pi = onMachine(local, work.machine);
+  const main = (await registeredWorktrees(pi, work))[0]!;
   // git refuses initialized submodules without --force; they were verified clean above.
   const submodules = await git(pi, work.worktree, ["submodule", "status", "--recursive"]);
   await git(pi, main, ["worktree", "remove", ...(submodules ? ["--force"] : []), work.worktree]);
@@ -75,7 +79,7 @@ export async function removeWorktree(pi: ExtensionAPI, work: BranchWork): Promis
 export async function markBranchWorkMerged(pi: ExtensionAPI, repository: string, branch: string, headOid: string): Promise<void> {
   for (const candidate of listBranchWork().filter((work) => work.branch === branch && (work.status === "open" || work.status === "paused"))) {
     try {
-      const origin = await git(pi, candidate.worktree, ["remote", "get-url", "origin"]);
+      const origin = await git(onMachine(pi, candidate.machine), candidate.worktree, ["remote", "get-url", "origin"]);
       if (origin.match(/[:/]([^/:]+\/[^/]+?)(?:\.git)?\/?$/)?.[1]?.toLowerCase() !== repository.toLowerCase()) continue;
       await withBranchWorkLock(candidate.repo, branch, async () => {
         const work = readBranchWork(candidate.repo, branch);

@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { CoreRpcError, requestCore } from "./core-socket.ts";
+import { machineOf, onMachine } from "./remote.ts";
 import type { CreateTabOptions, Mux, MuxAgent, MuxPane, WorkerLaunchRequest, WorktreePlacement, WorktreeRequest, WorktreeSource } from "./mux.ts";
 
 // Herdr Core backend. A worker is a core terminal: the agent id, "pane id" and terminal id are all
@@ -68,14 +69,14 @@ const piExecutable = (): string => {
 };
 
 // Placements reserved by createTab / worktreeOpen, consumed by startAgent. Core has no pre-created pane.
-interface Slot { tabId: string; cwd: string; env?: Record<string, string>; labels: Record<string, string> }
+interface Slot { machine?: string; tabId: string; cwd: string; env?: Record<string, string>; labels: Record<string, string> }
 const slots = new Map<string, Slot>();
 
 /** A new tab id inside `space`; without a space the terminal gets no App placement (sidebar only). */
-const reserve = (space: string | undefined, tab: string | undefined, cwd: string, env?: Record<string, string>, labels: Record<string, string> = {}) => {
+const reserve = (space: string | undefined, tab: string | undefined, cwd: string, env?: Record<string, string>, labels: Record<string, string> = {}, machine?: string) => {
   const tabId = tab ?? `p3t-${randomUUID().replaceAll("-", "").slice(0, 12)}`;
   const token = `slot:${randomUUID()}`;
-  slots.set(token, { tabId, cwd, env, labels: { ...labels, [LABEL_P3_TAB]: tabId, ...(space ? { [LABEL_SPACE]: space, [LABEL_TAB]: tabId } : {}) } });
+  slots.set(token, { machine, tabId, cwd, env, labels: { ...labels, [LABEL_P3_TAB]: tabId, ...(space ? { [LABEL_SPACE]: space, [LABEL_TAB]: tabId } : {}) } });
   return { paneId: token, tabId };
 };
 
@@ -103,14 +104,15 @@ const worktreeEntries = async (pi: ExtensionAPI, root: string): Promise<Array<{ 
 };
 
 /** The App's convention: `~/.herdr/worktrees/<repo>/<branch>`, a slashed branch folded into one folder name. */
-const defaultWorktreePath = (root: string, branch: string) =>
-  join(process.env.HOME || homedir(), ".herdr", "worktrees", basename(root), branch.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "branch");
+const defaultWorktreePath = (root: string, branch: string, home = process.env.HOME || homedir()) =>
+  join(home, ".herdr", "worktrees", basename(root), branch.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "branch");
 
 /** Space of a live terminal already serving this checkout (its label, else its launch folder). */
-const liveSpaceFor = async (worktreePath: string): Promise<string | undefined> => {
+const liveSpaceFor = async (worktreePath: string, machine?: string): Promise<string | undefined> => {
   const listed = await call("terminal.list", {});
   for (const terminal of listed?.terminals ?? []) {
     const labels: Record<string, string> = terminal.labels ?? {};
+    if (machineOf(terminal.address) !== machine) continue;
     if (labels[LABEL_SPACE] && (labels[LABEL_WORKTREE] === worktreePath || (terminal.cwd && safeRealpath(terminal.cwd) === worktreePath))) return labels[LABEL_SPACE];
   }
   return undefined;
@@ -169,9 +171,9 @@ export const coreMux: Mux = {
     for (const terminal of listed?.terminals ?? []) await coreMux.closePane(_pi, String(terminal.address)).catch(() => undefined);
     for (const [token, slot] of slots) if (slot.tabId === tabId) slots.delete(token);
   },
-  async closeWorkspace(pi, workspaceId) {
+  async closeWorkspace(pi, workspaceId, machine) {
     if (!workspaceId) throw new Error("closeWorkspace requires a workspace ID");
-    for (const pane of await coreMux.listPanes(pi, workspaceId) ?? []) await coreMux.closePane(pi, pane.paneId);
+    for (const { paneId } of await coreMux.listPanes(pi, workspaceId) ?? []) if (machineOf(paneId) === machine) await coreMux.closePane(pi, paneId);
   },
   async createTab(_pi, options: CreateTabOptions) { return reserve(options.workspaceId || undefined, undefined, options.cwd, options.env, options.labels); },
   async startAgent(_pi, name, paneId, args, ownerSessionId) {
@@ -180,8 +182,10 @@ export const coreMux: Mux = {
     // Like a worker, a peer is a core terminal that outlives this session; only p3's own variables are passed
     // (never HERDR_*), plus the Pi config dir a core terminal would not otherwise inherit.
     const run = await call("terminal.run", {
-      argv: [piExecutable(), ...args], cwd: slot.cwd, name,
-      env: { ...(process.env.PI_CODING_AGENT_DIR ? { PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR } : {}), ...slot.env },
+      // Another machine finds `pi` and its credentials through its own login shell.
+      ...(slot.machine ? { on: slot.machine, argv: ["sh", "-c", `exec "\${SHELL:-sh}" -lc 'exec pi "$@"' pi "$@"`, "sh", ...args] } : { argv: [piExecutable(), ...args] }),
+      cwd: slot.cwd, name,
+      env: { ...(process.env.PI_CODING_AGENT_DIR && !slot.machine ? { PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR } : {}), ...slot.env },
       labels: { ...slot.labels, [LABEL_HANDLE]: name, ...(ownerSessionId ? { "p3.owner": ownerSessionId } : {}) },
       // A peer (worktree placement) is independent, as under the TUI: no core parent, so the App lists it as its
       // own agent rather than under this session. Attachments stay this session's children.
@@ -246,31 +250,34 @@ export const coreMux: Mux = {
     await call("terminal.label", { terminal: terminalId, labels: Object.fromEntries(Object.entries(tokens).map(([key, value]) => [`p3.${key}`, value ?? ""])) }, 1000);
   },
   async worktreeList(pi, request): Promise<WorktreeSource> {
-    const cwd = request.cwd ?? process.cwd();
-    return { repoRoot: await repoRoot(pi, cwd) };
+    return { repoRoot: await repoRoot(onMachine(pi, request.machine), request.cwd ?? process.cwd()) };
   },
-  async worktreeOpen(pi, action, request: WorktreeRequest): Promise<WorktreePlacement> {
+  async worktreeOpen(local, action, request: WorktreeRequest): Promise<WorktreePlacement> {
+    const { machine } = request;
+    const pi = onMachine(local, machine);
+    const checkout = (path: string) => machine ? git(pi, path, ["rev-parse", "--show-toplevel"]) : safeRealpath(path);
+    const newPath = async (branch: string) => defaultWorktreePath(root, branch, machine && (await pi.exec("sh", ["-c", 'printf %s "$HOME"'])).stdout);
     const root = await repoRoot(pi, request.cwd ?? process.cwd());
     const entries = await worktreeEntries(pi, root);
-    const wanted = request.path ? safeRealpath(request.path) : undefined;
-    let entry = entries.find((candidate) => (wanted ? safeRealpath(candidate.path) === wanted : candidate.branch === request.branch));
+    const wanted = request.path ? await checkout(request.path) : undefined;
+    let entry = entries.find((candidate) => (wanted ? (machine ? candidate.path : safeRealpath(candidate.path)) === wanted : candidate.branch === request.branch));
     if (action === "create") {
       if (!request.branch) throw new Error("branch is required");
       if (entry) throw new Error(`Branch ${request.branch} is already checked out at ${entry.path}`);
-      const path = request.path ?? defaultWorktreePath(root, request.branch);
+      const path = request.path ?? await newPath(request.branch);
       await git(pi, root, ["worktree", "add", "-b", request.branch, path]);
       entry = { path, branch: request.branch };
     } else if (!entry) {
       if (!request.branch || request.path) throw new Error(`No worktree ${request.path ?? request.branch} found in ${root}`);
-      const path = defaultWorktreePath(root, request.branch);
+      const path = await newPath(request.branch);
       await git(pi, root, ["worktree", "add", path, request.branch]);
       entry = { path, branch: request.branch };
     }
-    const worktreePath = realpathSync(entry.path);
+    const worktreePath = machine ? await checkout(entry.path) : realpathSync(entry.path);
     // A live terminal already serving this checkout means its space is open: the new agent joins it as a tab.
-    const live = request.reuseSpace ? undefined : await liveSpaceFor(worktreePath);
+    const live = request.reuseSpace ? undefined : await liveSpaceFor(worktreePath, machine);
     const workspaceId = request.reuseSpace ?? live ?? `p3-${randomUUID().replaceAll("-", "").slice(0, 12)}`;
-    const placed = reserve(workspaceId, undefined, worktreePath, undefined, { [LABEL_WORKTREE]: worktreePath, ...(entry.branch ? { [LABEL_BRANCH]: entry.branch } : {}) });
+    const placed = reserve(workspaceId, undefined, worktreePath, undefined, { [LABEL_WORKTREE]: worktreePath, ...(entry.branch ? { [LABEL_BRANCH]: entry.branch } : {}) }, machine);
     return { workspaceId, rootPaneId: live ? "" : placed.paneId!, worktreePath, alreadyOpen: !!live };
   },
 };
