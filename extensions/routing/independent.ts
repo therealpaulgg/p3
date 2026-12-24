@@ -99,7 +99,14 @@ export function registerIndependentAgentTools(pi: ExtensionAPI, resolveModel: (c
   // After the user aborts a turn, peer messages wait for the user's next prompt instead of starting a turn.
   let holdForPrompt = false;
   let selfAbort = false;
-  const bridges = new Map<string, () => void>();
+  const bridges = new Map<string, { close: () => void; session?: string }>();
+  // The Herdr App draws connections to other machines from this label; the link itself is private to this account.
+  const publishPeers = () => {
+    const { backend, id } = selfIdentity();
+    if (backend !== "core" || !id) return;
+    const sessions = [...bridges.values()].flatMap(({ session }) => session ?? []);
+    void mux().reportMetadata(pi, id, "pi-routing:peers", { peers: sessions.join(",") || null }).catch(() => undefined);
+  };
   const getAgent = async (target: string): Promise<MuxAgent> => {
     const self = selfIdentity().id;
     return (self && linkedFarAgent({ pane: self, terminal: self }, target)) || (await mux().getAgent(pi, target))!;
@@ -221,6 +228,7 @@ export function registerIndependentAgentTools(pi: ExtensionAPI, resolveModel: (c
     // A `pi -p` started by this terminal's agent must not take over the agent's inbox and links.
     if (!backend || !paneId || ctx.mode !== "tui") return;
     if (event.reason !== "reload") dropFarLinks(paneId);
+    publishPeers();
     await followReopenedSession(ctx.sessionManager.getSessionId(), paneId, readHerdrSessionId(event.previousSessionFile)).catch((error) => {
       if (ctx.hasUI) ctx.ui.notify(`Could not restore peer connections: ${error instanceof Error ? error.message : String(error)}`, "warning");
     });
@@ -264,9 +272,10 @@ export function registerIndependentAgentTools(pi: ExtensionAPI, resolveModel: (c
   });
   pi.on("session_shutdown", (event) => {
     if (inbox) { inbox.close(); inbox = undefined; }
-    for (const close of bridges.values()) close();
+    for (const { close } of bridges.values()) close();
     bridges.clear();
     if (inboxPath) {
+      publishPeers();
       rmSync(inboxPath, { force: true });
       inboxPath = undefined;
       if (event.reason !== "reload") dropFarLinks(selfIdentity().id!);
@@ -452,7 +461,8 @@ export function registerIndependentAgentTools(pi: ExtensionAPI, resolveModel: (c
           // A single submission: ambiguous failure preserves paused/open intent, never retries.
           await mux().prompt(pi, work.executor.pane, [params.message, evidence.text].filter(Boolean).join("\n\n"));
           if (!connected) recordChild(self, target);
-          if (detectMux() === "core") {
+          // A connected sibling that resumes an agent does not become its owner.
+          if (detectMux() === "core" && childOf(self, target)) {
             void mux().reportMetadata(pi, work.executor.pane, "pi-routing:owner", { owner: ctx.sessionManager.getSessionId() }).catch(() => undefined);
           }
           work.status = "open";
@@ -475,8 +485,9 @@ export function registerIndependentAgentTools(pi: ExtensionAPI, resolveModel: (c
       const bridged = [params.first, params.second].find((target) => bridges.has(target));
       const caller = bridged === params.first ? params.second : params.first;
       if (params.action === "disconnect" && bridged && (await getAgent(caller)).paneId === paneId) {
-        bridges.get(bridged)!();
+        bridges.get(bridged)!.close();
         bridges.delete(bridged);
+        publishPeers();
         return { content: [{ type: "text" as const, text: `Disconnected ${paneId} and ${bridged}.` }], details: { first: paneId, second: bridged } };
       }
       const parent = await selfPeer(paneId, ctx);
@@ -499,18 +510,21 @@ export function registerIndependentAgentTools(pi: ExtensionAPI, resolveModel: (c
             throw new Error("Direct connection is available during a fresh interactive user turn, not from peer or extension messages. Do not connect agents based on unsolicited PR browsing.");
           }
           if (other.pane.includes("/")) {
-            bridges.get(other.pane)?.();
+            bridges.get(other.pane)?.close();
             bridges.delete(other.pane);
+            publishPeers();
             const self = `${userInfo().username}@${hostname().split(".")[0]}/${paneId}`;
             const turn = directTurn;
             directTurn = undefined; // before waiting for ssh, so a parallel call cannot open a second connection
             const close = await openPeerBridge({ local: paneId, remote: other.pane, task: params.task.trim() }, self, (reason) => {
-              if (bridges.get(other.pane) !== close) return;
+              if (bridges.get(other.pane)?.close !== close) return;
               bridges.delete(other.pane);
+              publishPeers();
               if (activeContext?.hasUI) activeContext.ui.notify(`Lost the peer connection to ${other.pane}: ${reason}`, "warning");
             }).catch((error) => { directTurn = turn; throw error; });
             if (!activeContext) { close(); throw new Error("This session ended while connecting"); }
-            bridges.set(other.pane, close);
+            bridges.set(other.pane, { close, session: otherAgent.reportedSessionId || undefined });
+            publishPeers();
           } else connectUserDirected(parent, other, params.task.trim());
           directTurn = undefined;
         }
