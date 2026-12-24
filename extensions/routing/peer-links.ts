@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { MuxAgent } from "./mux.ts";
@@ -153,6 +153,21 @@ export async function followSession(sessionId: string, { pane, terminal }: PeerI
     }
     write(sessionPath(sessionId), self);
   });
+}
+
+/** macOS deletes temporary files nobody has read for three days. Marks the links of an idle session, and the sessions they name, as read. */
+export function keepLinks(self: PeerIdentity): void {
+  const touch = (path: string) => {
+    // nameSessions compares modification times.
+    try { utimesSync(path, new Date(), statSync(path).mtime); } catch { /* removed meanwhile */ }
+  };
+  for (const file of readdirSync(root).filter((name) => /^(child|edge)-.*\.json$/.test(name))) {
+    const link = read<ChildLink & Partial<SiblingLink>>(join(root, file));
+    const parties = link ? [link.child, link.parent, ...(link.children ?? [])].filter(Boolean) : [];
+    if (!parties.some((party) => same(party, self))) continue;
+    touch(join(root, file));
+    for (const { session } of parties) if (session) touch(join(root, `session-${session}.json`));
+  }
 }
 
 /** Our core cannot look up an agent that connected to us from another machine (`user@host/t7`); the link vouches for it. */
