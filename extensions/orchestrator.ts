@@ -3,9 +3,8 @@ import { Markdown } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { selfIdentity } from "./routing/mux.ts";
 import { connectedPeers, showActivity } from "./routing/orchestrator-activity.ts";
-import { MODE, orchestrating } from "./routing/orchestrator-state.ts";
+import { MODE, orchestrating, PUBLISH } from "./routing/orchestrator-state.ts";
 
-const PUBLISH = "publish_update";
 const instructions = `Orchestrator mode is ON. You are the user's single point of contact for connected agents.
 Answer the user's questions naturally in chat. Keep the conversation on topic. Do not narrate tool calls, handoffs, routine checks or retries.
 On background turns, finish with publish_update alone, normally without text. Include text only for significant findings, milestones, corrections or decisions that need the user. Group related news. Lead with the topic and outcome. Do not repeat published updates in chat.`;
@@ -117,7 +116,12 @@ export default function orchestrator(pi: ExtensionAPI) {
   pi.on("message_end", ({ message }) => {
     if (message.role === "assistant" && message.stopReason === "stop") direct = background = false;
   });
-  pi.on("agent_end", () => { direct = background = false; });
+  // agent_end also fires before automatic retries, which continue the same turn.
+  pi.on("agent_settled", ({ aborted }) => {
+    background = false;
+    // A peer message can abort an answer to the user, who still needs that answer from the next turn.
+    if (!aborted) direct = false;
+  });
   pi.on("context", ({ messages }) => {
     if (!enabled || direct || !background) return;
     const index = messages.findLastIndex(m => m.role === "custom" && backgroundTypes.has(m.customType));

@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { PUBLISH } from "./routing/orchestrator-state.ts";
 
 const STATE_ENTRY = "tutor-mode-state";
 const PROGRESS_PATH = ".pi/tutor-progress.md";
@@ -21,6 +22,7 @@ const ALLOWED_TOOLS = new Set([
   "session_search",
   PROGRESS_TOOL,
   BUILD_TOOL,
+  PUBLISH,
 ]);
 
 const TUTOR_PROMPT = `

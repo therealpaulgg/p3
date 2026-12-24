@@ -1,6 +1,7 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 export const MODE = "p3-orchestrator";
+export const PUBLISH = "publish_update";
 
 export function orchestrating(ctx: ExtensionContext | undefined): boolean {
   if (ctx?.mode !== "tui") return false;
