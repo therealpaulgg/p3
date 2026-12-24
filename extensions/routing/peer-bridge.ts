@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { rmSync } from "node:fs";
+import { rmSync, statSync } from "node:fs";
 import type { Readable } from "node:stream";
 import { connectUserDirected, disconnectUserDirected } from "./peer-links.ts";
 import { outboxPath, peerInboxPath, peerMessageStatus, sendPeerMessage, startPeerInbox, type PeerMessage, type PeerMessageState } from "./peer-messages.ts";
@@ -15,6 +15,7 @@ export interface PeerBridge { receive: (line: string) => void; close: () => void
 export const RELAY_READY = "p3-peer-relay ready";
 const LINE_LIMIT = 1024 * 1024;
 const REPLY_TIMEOUT = 10_000;
+const MESSAGE_ID = /^[\w-]{1,64}$/;
 const identity = (pane: string) => ({ pane, terminal: pane });
 
 export function onLines(input: Readable, line: (text: string) => void, overflow: () => void): void {
@@ -46,6 +47,8 @@ export async function startPeerBridge({ local, remote, task }: BridgeEnds, write
     if (request.type === "status") return peerMessageStatus(peerInboxPath(local), request.id, remote);
     if (request.type !== "message") throw new Error("Invalid peer request");
     const { id, text, supersedes, evidence } = request.message;
+    // Ids are shown in the recipient's sender header, which the far side must not be able to rewrite.
+    if (![id, supersedes ?? id].every((value) => typeof value === "string" && MESSAGE_ID.test(value))) throw new Error("Invalid peer message id");
     await sendPeerMessage(peerInboxPath(local), { id, text, supersedes, evidence, senderPane: remote });
     return "ok";
   };
@@ -55,7 +58,10 @@ export async function startPeerBridge({ local, remote, task }: BridgeEnds, write
     if (senderPane !== local) throw new Error("This connection belongs to another agent");
     await ask({ type: "message", message });
   }, async (id, senderPane) => senderPane === local ? await ask({ type: "status", id }) as PeerMessageState : undefined);
+  const inode = statSync(path).ino;
   connectUserDirected(identity(local), identity(remote), task);
+  // After a lost network, a newer connection for this pair can replace the socket and link before this end notices.
+  const replaced = () => statSync(path, { throwIfNoEntry: false })?.ino !== inode;
 
   let closed = false;
   return {
@@ -72,9 +78,10 @@ export async function startPeerBridge({ local, remote, task }: BridgeEnds, write
     close() {
       if (closed) return;
       closed = true;
+      for (const settle of [...waiting.values()]) settle({ id: "", error: "Peer connection closed" });
+      if (replaced()) { server.unref(); return; } // closing the server would unlink the newer socket
       server.close();
       rmSync(path, { force: true });
-      for (const settle of [...waiting.values()]) settle({ id: "", error: "Peer connection closed" });
       try { disconnectUserDirected(identity(local), identity(remote)); } catch { /* the agent already disconnected */ }
     },
   };
