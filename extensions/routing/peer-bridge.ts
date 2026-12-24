@@ -16,6 +16,9 @@ export const RELAY_READY = "p3-peer-relay ready";
 const LINE_LIMIT = 1024 * 1024;
 const REPLY_TIMEOUT = 10_000;
 const MESSAGE_ID = /^[\w-]{1,64}$/;
+const STATES: unknown[] = ["queued", "delivered", "acknowledged", "superseded"] satisfies PeerMessageState[];
+/** Text from the far side that ends up in a tool result: one short, visibly quoted line. */
+export const quoteFar = (text: unknown) => JSON.stringify(String(text).slice(0, 300));
 const identity = (pane: string) => ({ pane, terminal: pane });
 
 export function onLines(input: Readable, line: (text: string) => void, overflow: () => void): void {
@@ -57,7 +60,10 @@ export async function startPeerBridge({ local, remote, task }: BridgeEnds, write
   const server = await startPeerInbox(path, async ({ senderPane, ...message }) => {
     if (senderPane !== local) throw new Error("This connection belongs to another agent");
     await ask({ type: "message", message });
-  }, async (id, senderPane) => senderPane === local ? await ask({ type: "status", id }) as PeerMessageState : undefined);
+  }, async (id, senderPane) => {
+    const state = senderPane === local ? await ask({ type: "status", id }) : undefined;
+    return STATES.includes(state) ? state as PeerMessageState : undefined;
+  });
   const inode = statSync(path).ino;
   connectUserDirected(identity(local), identity(remote), task);
   // After a lost network, a newer connection for this pair can replace the socket and link before this end notices.
@@ -69,7 +75,10 @@ export async function startPeerBridge({ local, remote, task }: BridgeEnds, write
       let frame: Frame;
       try { frame = JSON.parse(line); } catch { return; }
       if (typeof frame?.id !== "string") return;
-      if (!frame.request) { waiting.get(frame.id)?.(frame); return; }
+      if (!frame.request) {
+        waiting.get(frame.id)?.({ ...frame, error: frame.error && `the other machine reported ${quoteFar(frame.error)}` });
+        return;
+      }
       answer(frame.request).then(
         (reply) => write(JSON.stringify({ id: frame.id, reply } satisfies Frame)),
         (error) => write(JSON.stringify({ id: frame.id, error: error instanceof Error ? error.message : String(error) } satisfies Frame)),

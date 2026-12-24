@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { requestCore } from "./core-socket.ts";
-import { onLines, RELAY_READY, startPeerBridge, type BridgeEnds, type PeerBridge } from "./peer-bridge.ts";
+import { onLines, quoteFar, RELAY_READY, startPeerBridge, type BridgeEnds, type PeerBridge } from "./peer-bridge.ts";
 
 const RELAY = "~/.pi/agent/git/github.com/therealpaulgg/p3/extensions/routing/peer-relay.ts";
 
@@ -28,7 +28,7 @@ export async function openPeerBridge(ends: BridgeEnds, self: string, onClose: (r
   let bridge: PeerBridge | undefined;
   const exited = new Promise<string>((resolve) => {
     child.once("error", (error) => resolve(error.message));
-    child.once("close", (code) => resolve(stderr.trim() || `ssh exited with code ${code}`));
+    child.once("close", (code) => resolve(stderr.trim() ? quoteFar(stderr.trim()) : `ssh exited with code ${code}`));
   });
   try {
     bridge = await startPeerBridge(ends, (line) => { child.stdin.write(`${line}\n`); });
