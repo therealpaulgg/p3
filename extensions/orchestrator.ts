@@ -7,6 +7,10 @@ import { showActivity } from "./routing/orchestrator-activity.ts";
 import { MODE, orchestrating } from "./routing/orchestrator-state.ts";
 
 const PUBLISH = "publish_update";
+const instructions = `Orchestrator mode is ON. You are the user's single point of contact for connected agents.
+Answer the user's questions naturally in chat. Keep the conversation on topic. Do not narrate tool calls, handoffs, routine checks or retries.
+On background turns, finish with publish_update alone, normally without text. Include text only for significant findings, milestones, corrections or decisions that need the user. Group related news. Lead with the topic and outcome. Do not repeat published updates in chat.`;
+const chatMessage = (label: string, text: string) => `**${label}**  ────────────\n\n${text}`;
 const silent = () => ({ render: () => [], invalidate() {} });
 const backgroundTypes = new Set(["peer agent message", "github-pr-update", "github-pr-milestone", "bash-job-complete",
   "subagent-completion", "subagent-question", "subagent-message", "subagent-notification"]);
@@ -79,6 +83,15 @@ export default function orchestrator(pi: ExtensionAPI) {
     async handler(_args, ctx) { if (ctx.mode === "tui") await showActivity(ctx); },
   });
 
+  pi.on("before_agent_start", event => {
+    if (enabled) return { systemPrompt: `${event.systemPrompt}\n\n${instructions}` };
+  });
+  pi.registerMarkdownTransformer((text, ctx) => {
+    if (!enabled) return text;
+    if (ctx.messageType === "assistant-thinking") return "";
+    return ctx.messageType === "assistant" && text.trim() ? chatMessage("Reply", text) : text;
+  });
+
   type Renderers = Pick<ToolDefinition, "renderShell" | "renderCall" | "renderResult">;
   pi.registerToolRenderer((name: string, next: () => Renderers | undefined) =>
     enabled && name !== PUBLISH ? { renderShell: "self", renderCall: silent, renderResult: silent } : next());
@@ -86,10 +99,6 @@ export default function orchestrator(pi: ExtensionAPI) {
   pi.registerTool({
     name: PUBLISH, label: "Update", defaultActive: false,
     description: "End a background turn. Call alone with {} to finish silently (the default), or include text for one concise user-facing update. Never use to answer a direct user prompt.",
-    promptGuidelines: [
-      "Orchestrator mode: answer the user directly in normal chat. Keep operational work silent. Never narrate peer coordination, tool calls, routine progress or retries.",
-      "End background work with publish_update alone, normally without text. Include text only for important discoveries, meaningful milestones, corrections or decisions that need the user. Consolidate related updates; defer unrelated news during a conversation. Never repeat a published update in your reply.",
-    ],
     parameters: Type.Object({ text: Type.Optional(Type.String({ minLength: 1 })) }),
     async execute(_id, { text }) {
       if (!enabled || direct || !background) throw new Error("Answer direct requests in chat. This tool is for background turns only.");
@@ -99,7 +108,7 @@ export default function orchestrator(pi: ExtensionAPI) {
     },
     renderShell: "self", renderCall: silent,
     renderResult(result) {
-      return result.details?.text ? new Markdown(result.details.text, 1, 0, getMarkdownTheme()) : silent();
+      return result.details?.text ? new Markdown(chatMessage("Update", result.details.text), 1, 0, getMarkdownTheme()) : silent();
     },
   });
 

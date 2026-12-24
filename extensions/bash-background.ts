@@ -112,7 +112,7 @@ export default function bashBackground(pi: ExtensionAPI) {
 
   const widgetLines = (ctx: ExtensionContext) => {
     const running = [...jobs.values()].filter((job) => job.state === "running");
-    if (!running.length) return [];
+    if (!running.length || orchestrating(ctx)) return [];
     const theme = ctx.ui.theme;
     return [
       `${theme.fg("dim", "╭─")} ${theme.fg("accent", theme.bold(`Bash jobs · ${running.length} running`))}${theme.fg("muted", " · /bash-jobs")}`,
