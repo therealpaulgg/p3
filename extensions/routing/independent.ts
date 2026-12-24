@@ -13,7 +13,7 @@ import { orchestrationErrorResult, type OrchestrationErrorDetails } from "./erro
 import { pathForResultRef } from "./artifacts.ts";
 import { prepareEvidence } from "./evidence.ts";
 import { listBranchWork, readBranchWork, withBranchWorkLock, writeBranchWork, type BranchWork } from "./branch-work.ts";
-import { peerInboxPath, peerMessageStatus, sendPeerMessage, startPeerInbox, type PeerMessage, type PeerMessageState } from "./peer-messages.ts";
+import { formatPeerInbox, peerInboxPath, peerMessageStatus, sendPeerMessage, startPeerInbox, type PeerMessage, type PeerMessageState } from "./peer-messages.ts";
 import { shouldInterruptPeer } from "./peer-priority.ts";
 import { real, removalBlocker, removeWorktree, within } from "./worktree-cleanup.ts";
 import { canMessage, connectSiblings, connectUserDirected, disconnectSiblings, disconnectUserDirected, peerIdentity, recordChild } from "./peer-links.ts";
@@ -43,7 +43,10 @@ const PeerConnectionParams = Type.Object({
   task: Type.Optional(Type.String({ minLength: 1, description: "Named task (required on connect)" })),
 });
 
-const PeerInboxParams = Type.Object({});
+const PeerInboxParams = Type.Object({
+  message: Type.Optional(Type.Integer({ minimum: 1, description: "Open one full message by its inbox number" })),
+  before: Type.Optional(Type.Integer({ minimum: 1, description: "Show older previews before this inbox number" })),
+});
 
 const MessageStatusParams = Type.Object({
   target: Type.String({ minLength: 1, description: "Recipient's agent name, pane ID, or terminal ID" }),
@@ -463,14 +466,11 @@ export function registerIndependentAgentTools(pi: ExtensionAPI, resolveModel: (c
   pi.registerTool({
     name: "peer_inbox",
     label: "Peer Inbox",
-    description: "List peer messages this agent has received since its Pi process started, with each message's receipt state. Use when the user asks you to check for peer messages, for example after an interrupted turn. Messages held after an interrupted turn are also attached to the user's next prompt.",
+    description: "Check recent peer messages since this Pi process started. Returns up to 10 short previews, newest first. Open only relevant messages by number; do not page through history unless needed. Held messages also arrive with the next user prompt.",
     parameters: PeerInboxParams,
-    async execute() {
-      const entries = [...receipts.values()];
-      const text = entries.length
-        ? entries.map((receipt) => `[${receipt.state}] ${receipt.content.split("\n")[0]}\n\n${receipt.message.text}`).join("\n\n---\n\n")
-        : "No peer messages received since this Pi process started.";
-      return { content: [{ type: "text" as const, text }], details: { count: entries.length } };
+    async execute(_id, params) {
+      const text = formatPeerInbox([...receipts.values()], params);
+      return { content: [{ type: "text" as const, text }], details: { count: receipts.size } };
     },
   });
 
