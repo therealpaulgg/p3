@@ -7,6 +7,8 @@ import { atomicWriteArtifact } from "./artifacts.ts";
 export interface BranchWork {
   version: 1;
   id: string;
+  /** Where the checkout and executor are (`hc machine ls`), unless on this machine. `repo` then starts with `machine:`. */
+  machine?: string;
   repo: string;
   branch: string;
   objective: string;

@@ -9,7 +9,8 @@ import { outboxPath, peerInboxPath, peerMessageStatus, sendPeerMessage, startPee
 
 type BridgeRequest = { type: "message"; message: Omit<PeerMessage, "senderPane"> } | { type: "status"; id: string };
 type Frame = { id: string; request?: BridgeRequest; reply?: PeerMessageState | "unknown" | "ok"; error?: string };
-export interface BridgeEnds { local: string; remote: string; task: string }
+/** `primary`: the remote agent launched the local one. */
+export interface BridgeEnds { local: string; remote: string; task: string; primary?: boolean }
 export interface PeerBridge { receive: (line: string) => void; replaced: () => boolean; close: () => void }
 
 export const RELAY_READY = "p3-peer-relay ready";
@@ -32,7 +33,7 @@ export function onLines(input: Readable, line: (text: string) => void, overflow:
   });
 }
 
-export async function startPeerBridge({ local, remote, task }: BridgeEnds, write: (line: string) => void): Promise<PeerBridge> {
+export async function startPeerBridge({ local, remote, task, primary }: BridgeEnds, write: (line: string) => void): Promise<PeerBridge> {
   const waiting = new Map<string, (frame: Frame) => void>();
   const ask = (request: BridgeRequest) => new Promise<Frame["reply"]>((resolve, reject) => {
     const id = randomUUID();
@@ -66,7 +67,7 @@ export async function startPeerBridge({ local, remote, task }: BridgeEnds, write
     return STATES.includes(state) ? state as PeerMessageState : undefined;
   });
   const inode = statSync(path).ino;
-  try { connectUserDirected(identity(local), identity(remote), task); }
+  try { connectUserDirected(identity(local), identity(remote), task, primary ? remote : undefined); }
   catch (error) { server.close(); throw error; }
   // After a lost network, a newer connection for this pair can replace the socket and link before this end notices.
   const replaced = () => statSync(path, { throwIfNoEntry: false })?.ino !== inode;
