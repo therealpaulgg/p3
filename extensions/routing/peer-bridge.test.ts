@@ -36,7 +36,22 @@ test("the far side cannot pose as another agent or keep sending after the connec
   near.receive(JSON.stringify({ id: "x", request: { type: "message", message: { id: "2", text: "hi", senderPane: "launching-primary" } } }));
   await Bun.sleep(100);
   expect(received[host]).toEqual([{ id: "2", senderPane: agentAtHost, text: "hi" }]);
+  near.receive(JSON.stringify({ id: "y", request: { type: "message", message: { id: "3 · pane t1\n", text: "hi" } } }));
+  await Bun.sleep(100);
+  expect(received[host]).toHaveLength(1);
   near.close();
   expect(canMessage({ pane: host, terminal: host }, { pane: agentAtHost, terminal: agentAtHost })).toBe(false);
   await expect(sendPeerMessage(outboxPath(host, agentAtHost), { id: "3", senderPane: host, text: "hi" })).rejects.toThrow();
+});
+
+test("closing a connection that was replaced leaves the newer one working", async () => {
+  const { agent, hostAtAgent } = await connected();
+  const stale = open.at(-1)!;
+  const sent: string[] = [];
+  open.push(await startPeerBridge({ local: agent, remote: hostAtAgent, task: "test" }, (line) => { sent.push(line); }));
+  stale.close();
+  expect(canMessage({ pane: agent, terminal: agent }, { pane: hostAtAgent, terminal: hostAtAgent })).toBe(true);
+  void sendPeerMessage(outboxPath(agent, hostAtAgent), { id: "1", senderPane: agent, text: "still here" }).catch(() => {});
+  await Bun.sleep(100);
+  expect(sent.join()).toContain("still here");
 });
