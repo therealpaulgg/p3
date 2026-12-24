@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { manifestPathForPane, readRoutingManifest, removeRoutingManifest, restoreTaskHandle, taskManifestRecord, ROUTING_MANIFEST_VERSION, writeRoutingManifest } from "./manifest.ts";
@@ -79,4 +79,14 @@ test("round-trips continuation, question delivery, process and usage boundaries 
   writeRoutingManifest(path, { version: ROUTING_MANIFEST_VERSION, parentSessionId: "parent", parentPaneId: "w1:p1", updatedAt: 1, tasks: [record] });
   const restored = restoreTaskHandle(readRoutingManifest(path)!.tasks[0]);
   expect(restored).toEqual(profile);
+});
+
+test("a failed manifest write leaves the old manifest and no temporary file", () => {
+  const dir = mkdtempSync(join(tmpdir(), "p3-manifest-full-"));
+  try {
+    const path = join(dir, "routing-pane-t1.json");
+    mkdirSync(path); // renaming a file over a directory fails, like a write to a full disk
+    expect(() => writeRoutingManifest(path, { tasks: [] } as any)).toThrow();
+    expect(readdirSync(dir)).toEqual(["routing-pane-t1.json"]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

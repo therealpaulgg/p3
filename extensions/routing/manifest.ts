@@ -127,8 +127,13 @@ export function taskManifestRecord(task: TaskHandle): ManifestTask | undefined {
 export function writeRoutingManifest(path: string, manifest: RoutingManifest): void {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const temp = `${path}.tmp-${process.pid}-${Math.random().toString(36).slice(2)}`;
-  writeFileSync(temp, `${JSON.stringify(manifest)}\n`, { encoding: "utf8", mode: 0o600 });
-  renameSync(temp, path);
+  try {
+    writeFileSync(temp, `${JSON.stringify(manifest)}\n`, { encoding: "utf8", mode: 0o600 });
+    renameSync(temp, path);
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
+  }
 }
 
 export function readRoutingManifest(path: string | undefined): RoutingManifest | undefined {

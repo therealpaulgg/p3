@@ -125,7 +125,19 @@ export default function modelRoutingExtension(pi: ExtensionAPI) {
     if (ctx.hasUI === true && typeof ctx.ui?.setWidget === "function") uiCtx = ctx;
   };
 
+  let manifestFailed = false;
+  // Runs every second from a timer: a failed write (a full disk) must not end the Pi session, and the next run retries it.
   const syncManifest = () => {
+    try {
+      writeManifests();
+      manifestFailed = false;
+    } catch (error) {
+      if (!manifestFailed && uiCtx) uiCtx.ui.notify(`p3 cannot save subagent state: ${error instanceof Error ? error.message : String(error)}`, "error");
+      manifestFailed = true;
+    }
+  };
+
+  const writeManifests = () => {
     if (!ownsManifest || !manifestPath || !activeCtx) return;
     const primary = sumSessionCost(activeCtx.sessionManager.getEntries());
     const tasks = [...taskHandles.values()].map(taskManifestRecord).filter((task): task is NonNullable<typeof task> => !!task);
