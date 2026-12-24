@@ -4,7 +4,7 @@ import { Type } from "typebox";
 
 const PRUNE_ENTRY = "p3-context-prune";
 const MIN_LIST_CHARS = 500;
-const MAX_LIST_ITEMS = 20;
+const MAX_LIST_ITEMS = 100;
 const PREVIEW_CHARS = 120;
 
 interface PruneState {
@@ -18,7 +18,7 @@ const PruneParams = Type.Object({
   items: Type.Optional(Type.Array(Type.Object({
     tool_call_id: Type.String({ minLength: 1 }),
     note: Type.String({ minLength: 1, maxLength: 300, description: "Short replacement note capturing only what still matters." }),
-  }), { minLength: 1, maxLength: 50 })),
+  }), { minItems: 1, maxItems: MAX_LIST_ITEMS })),
 });
 
 function formatTokens(n: number): string {
