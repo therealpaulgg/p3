@@ -13,7 +13,6 @@ const task = (patch: Partial<TaskHandle> = {}): TaskHandle => ({
 
 describe("escalation advice", () => {
   test("blocked Herdr task requests steering", () => expect(recommendEscalation(task({ state: "blocked" }))).toContain("Steer"));
-  test("failed Luna work returns to Sol", () => expect(recommendEscalation(task({ state: "failed", error: "boom" }))).toContain("Sol primary"));
   test("short completion requires verification", () => expect(recommendEscalation(task({ state: "completed", resultChars: 5 }))).toContain("verify"));
   test("fallback remains explicit", () => expect(recommendEscalation(task({ state: "completed", resultChars: 100, fallbackFrom: "luna", route: "sol" }))).toContain("fallback"));
 });

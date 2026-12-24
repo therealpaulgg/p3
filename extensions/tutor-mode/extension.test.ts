@@ -162,4 +162,17 @@ describe("tutor mode", () => {
     expect(h.activeTools()).toContain("write");
     expect(h.activeTools()).toContain("bash");
   });
+
+  test("keeps the tool of an orchestrator mode turned on after tutor mode", async () => {
+    const branch: any[] = [
+      { type: "custom", customType: "tutor-mode-state", data: { enabled: true, toolsBeforeTutorMode: ["read", "write"] } },
+      { type: "custom", customType: "p3-orchestrator", data: true },
+    ];
+    const h = harness(branch);
+    const ctx = { ...await h.makeContext(), mode: "tui" };
+    await h.handlers.get("session_start")({}, ctx);
+    expect(h.activeTools()).toContain("publish_update");
+    await h.commands.get("tutor").handler("off", ctx);
+    expect(h.activeTools()).toEqual(["read", "write", "publish_update"]);
+  });
 });
