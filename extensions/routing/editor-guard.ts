@@ -39,6 +39,7 @@ export function registerWorkerEditorGuard(pi: ExtensionAPI, assignmentId: string
     const path = socketPath(assignmentId);
     rmSync(path, { force: true });
     server = createServer((socket) => {
+      socket.on("error", () => {}); // a caller that gave up must not end this Pi session
       let input = "";
       socket.setEncoding("utf8");
       socket.on("data", (chunk: string) => {

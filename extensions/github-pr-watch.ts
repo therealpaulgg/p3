@@ -235,11 +235,18 @@ export default function githubPullRequestWatchExtension(pi: ExtensionAPI): void 
   let lifecycleGeneration = 0;
   let lastError = "";
   let lastRunError = "";
-  const persist = () => pi.appendEntry(STATE_ENTRY, {
-    subscriptions: subscriptions.map((subscription) => ({ ...subscription })),
-    runs: structuredClone(runs),
-    pending: [...pending],
-  } satisfies WatchState);
+  // A failed write (a full disk) must neither end the session from the poll timer nor swallow the update being delivered.
+  const persist = () => {
+    try {
+      pi.appendEntry(STATE_ENTRY, {
+        subscriptions: subscriptions.map((subscription) => ({ ...subscription })),
+        runs: structuredClone(runs),
+        pending: [...pending],
+      } satisfies WatchState);
+    } catch (error) {
+      if (activeContext?.hasUI) activeContext.ui.notify(`GitHub subscriptions were not saved: ${error instanceof Error ? error.message : String(error)}`, "warning");
+    }
+  };
 
   const updateStatus = () => {
     if (!activeContext?.hasUI) return;
@@ -445,7 +452,7 @@ export default function githubPullRequestWatchExtension(pi: ExtensionAPI): void 
 
   const startTimer = () => {
     if (timer) clearInterval(timer);
-    timer = setInterval(() => void poll().then(flushIfQuiet).then(sweepWorktrees), POLL_INTERVAL_MS);
+    timer = setInterval(() => void poll().then(flushIfQuiet).then(sweepWorktrees).catch(() => undefined), POLL_INTERVAL_MS);
     timer.unref?.();
   };
 

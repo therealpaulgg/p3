@@ -220,7 +220,7 @@ export function watchHerdrTask(options: {
       }
       await sleep(errors ? Math.min(10000, 1000 * 2 ** Math.min(errors, 4)) : 1000, controller.signal);
     }
-  })().finally(() => { if (watchers.get(task.handle) === controller) watchers.delete(task.handle); });
+  })().catch(() => undefined).finally(() => { if (watchers.get(task.handle) === controller) watchers.delete(task.handle); });
 }
 
 const HERDR_AGENT_READY_TIMEOUT_MS = 30_000;

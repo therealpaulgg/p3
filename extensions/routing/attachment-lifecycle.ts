@@ -74,6 +74,7 @@ export default function attachmentLifecycle(pi: ExtensionAPI): void {
     const path = attachmentSocketPath(attachmentId);
     rmSync(path, { force: true });
     server = createServer((socket) => {
+      socket.on("error", () => {}); // a caller that gave up must not end this Pi session
       let input = "";
       socket.setEncoding("utf8");
       socket.on("data", (chunk: string) => {

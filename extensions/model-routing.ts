@@ -125,17 +125,18 @@ export default function modelRoutingExtension(pi: ExtensionAPI) {
     if (ctx.hasUI === true && typeof ctx.ui?.setWidget === "function") uiCtx = ctx;
   };
 
-  let manifestFailed = false;
-  // Runs every second from a timer: a failed write (a full disk) must not end the Pi session, and the next run retries it.
-  const syncManifest = () => {
+  let saveFailed = false;
+  // Timers and watchers save state: a failed write (a full disk) must not end the Pi session. The next change or second retries it.
+  const save = (write: () => void) => {
     try {
-      writeManifests();
-      manifestFailed = false;
+      write();
+      saveFailed = false;
     } catch (error) {
-      if (!manifestFailed && uiCtx) uiCtx.ui.notify(`p3 cannot save subagent state: ${error instanceof Error ? error.message : String(error)}`, "error");
-      manifestFailed = true;
+      if (!saveFailed && uiCtx) uiCtx.ui.notify(`p3 cannot save subagent state: ${error instanceof Error ? error.message : String(error)}`, "error");
+      saveFailed = true;
     }
   };
+  const syncManifest = () => save(writeManifests);
 
   const writeManifests = () => {
     if (!ownsManifest || !manifestPath || !activeCtx) return;
@@ -281,7 +282,7 @@ export default function modelRoutingExtension(pi: ExtensionAPI) {
     const terminal = ["completed", "failed", "stopped", "abandoned"].includes(task.state);
     if (task.transitions >= 8 && !terminal) return;
     task.transitions += 1;
-    pi.appendEntry("routed-task", telemetryRecord(task));
+    save(() => pi.appendEntry("routed-task", telemetryRecord(task)));
   };
 
   const updateTask = (task: TaskHandle, patch: Partial<TaskHandle>, persist = true) => {
@@ -1088,7 +1089,8 @@ export default function modelRoutingExtension(pi: ExtensionAPI) {
     terminalInputUnsubscribe?.();
     const inheritedManifest = process.env.PI_ROUTING_MANIFEST?.trim();
     const self = selfIdentity();
-    ownsManifest = !inheritedManifest && !!self.backend && !!self.id;
+    // A `pi -p` started by this terminal's agent must not replace the agent's manifest.
+    ownsManifest = !inheritedManifest && ctx.hasUI !== false && !!self.backend && !!self.id;
     manifestPath = inheritedManifest || (ownsManifest ? manifestPathForPane(ctx.sessionManager.getSessionDir(), self.id!) : undefined);
     parentMetadataCount = undefined;
     taskHandles.clear();
@@ -1176,7 +1178,7 @@ export default function modelRoutingExtension(pi: ExtensionAPI) {
       } finally { refreshingAttachments = false; }
     };
     await reconcileAttachments();
-    attachmentTimer = setInterval(() => { void reconcileAttachments(); }, 1000);
+    attachmentTimer = setInterval(() => { void reconcileAttachments().catch(() => undefined); }, 1000);
     for (const task of taskHandles.values()) {
       if (isActiveTask(task) && task.agentName) watchHerdrTask(task);
       else if (task.completionNotifiedAt) void closeAfterReceipt(task);

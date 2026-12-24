@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -342,4 +342,13 @@ test("only the owning top-level session registers the tool in one process", asyn
   await root.handlers.get("session_shutdown")?.({ type: "session_shutdown", reason: "quit" }, root.ctx);
   expect(owner).toBeUndefined();
   rmSync(rootTemp, { recursive: true, force: true });
+});
+
+test("a delivery does not turn notifications back on after another session turned them off", async () => {
+  const harness = setup();
+  await start(harness);
+  writeFileSync(harness.statePath, JSON.stringify({ enabled: false, testPassedAt: "2026-03-01T00:00:00.000Z" }));
+  await harness.tools[0].execute("1", { kind: "blocked", summary: "Stuck", assistance_needed: "Decide" }, undefined, undefined, harness.ctx);
+  expect(harness.deliveries).toHaveLength(1);
+  expect(JSON.parse(readFileSync(harness.statePath, "utf8")).enabled).toBe(false);
 });

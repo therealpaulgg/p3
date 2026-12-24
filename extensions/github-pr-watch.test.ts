@@ -117,3 +117,19 @@ test("sends review feedback and CI failures to the subscribing session without f
   const flushed = await tools.get("pr_flush").execute("1", {});
   expect(flushed.content[0].text).toContain("new commits");
 });
+
+test("a held update is delivered even when the session file cannot be written", async () => {
+  const commands = new Map<string, any>(), handlers = new Map<string, any>(), sent: string[] = [];
+  githubPullRequestWatchExtension({
+    registerTool() {}, registerCommand: (name: string, command: any) => commands.set(name, command), on: (name: string, handler: any) => handlers.set(name, handler),
+    events: { emit() {} }, exec: async () => ({ code: 1, stdout: "", stderr: "offline" }),
+    appendEntry() { throw new Error("ENOSPC: no space left on device"); }, sendMessage: (message: any) => sent.push(message.content),
+  } as any);
+  const data = { subscriptions: [], pending: ["example/repo#4: checks passed"] };
+  const ctx = { hasUI: true, ui: { notify() {}, setStatus() {}, theme: { fg: (_: string, text: string) => text } },
+    sessionManager: { getBranch: () => [{ type: "custom", customType: "github-pr-watch-state-v1", data }] } };
+  await handlers.get("session_start")({}, ctx);
+  await commands.get("pr-flush").handler("", ctx);
+  expect(sent.join()).toContain("checks passed");
+  await handlers.get("session_shutdown")();
+});

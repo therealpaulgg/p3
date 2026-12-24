@@ -182,9 +182,14 @@ export function registerIndependentAgentTools(pi: ExtensionAPI, resolveModel: (c
     }
     for (const item of pending.splice(0)) deliver(item.message, item.content, false);
   });
-  pi.on("agent_settled", () => {
-    for (const item of pending.splice(0)) deliver(item.message, item.content, false);
-  });
+  const flushPending = () => { for (const item of pending.splice(0)) deliver(item.message, item.content, false); };
+  pi.on("agent_settled", flushPending);
+  // Compaction while idle ends without a run that would deliver what arrived meanwhile.
+  const flushWhenIdle = () => {
+    if (!pending.length || !activeContext) return;
+    if (activeContext.isIdle()) flushPending();
+    else setTimeout(flushWhenIdle, 1000).unref();
+  };
 
   const sessionRunsIn = async (sessionId: string, { pane, terminal }: PeerIdentity) => {
     let agent: MuxAgent;
@@ -267,7 +272,7 @@ export function registerIndependentAgentTools(pi: ExtensionAPI, resolveModel: (c
       const activity = runningTools ? "executing a tool" : generating ? "generating a response" : "idle";
       const urgent = superseded || await shouldInterruptPeer(message.text, taskText, activity, ctx);
       if (urgent || ctx.isIdle()) deliver(message, content, urgent);
-      else pending.push({ message, content });
+      else if (pending.push({ message, content }) === 1) flushWhenIdle();
     }, (id, senderPane) => {
       const receipt = receipts.get(id);
       return receipt?.message.senderPane === senderPane ? receipt.state : undefined;
