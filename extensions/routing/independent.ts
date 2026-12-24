@@ -106,7 +106,7 @@ export function registerIndependentAgentTools(pi: ExtensionAPI, resolveModel: (c
     if (holdForPrompt) {
       // nextTurn messages survive aborts, so they are not tracked in sent.
       pi.sendMessage(custom, { deliverAs: "nextTurn" });
-      if (activeContext?.hasUI && custom.display) activeContext.ui.notify(`Peer message from ${message.senderPane} held for your next prompt`, "info");
+      if (activeContext?.hasUI) activeContext.ui.notify(`Peer message from ${message.senderPane} held for your next prompt`, "info");
       return;
     }
     sent.add(message.id);
