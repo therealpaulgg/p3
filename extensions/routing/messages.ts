@@ -12,6 +12,7 @@ export const inboxPath = (sessionId: string) => join(tmpdir(), `pi-parent-${proc
 export async function startParentInbox(path: string, receive: (message: ParentMessage) => boolean): Promise<Server> {
   rmSync(path, { force: true });
   const server = createServer((socket) => {
+    socket.on("error", () => {}); // a caller that gave up must not end this Pi session
     let input = "";
     socket.setEncoding("utf8");
     socket.on("data", (chunk: string) => {

@@ -39,7 +39,14 @@ export default function routedWorkerLifecycle(pi: ExtensionAPI): void {
   });
   pi.on("tool_call", () => !ownedRun ? { block: true, terminate: true, reason: "This worker has no active assignment; continue its saved session through the parent." } : undefined);
 
-  const publish = () => { if (receipt) { writeAssignmentReceipt(receipt); lastWrite = Date.now(); } };
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  // The parent waits for this receipt, so an outcome that could not be written (a full disk) is written later.
+  const publish = () => {
+    clearTimeout(retry);
+    if (!receipt) return;
+    lastWrite = Date.now();
+    try { writeAssignmentReceipt(receipt); } catch { retry = setTimeout(publish, 5000); }
+  };
   const touch = () => {
     if (!ownedRun || !receipt || receipt.outcome !== "running") return;
     receipt.lastActivityAt = Date.now();

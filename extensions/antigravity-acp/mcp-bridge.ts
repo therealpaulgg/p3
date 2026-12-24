@@ -232,7 +232,7 @@ export class PiMcpToolBridge {
     }
 
     const httpServer = http.createServer((req, res) => {
-      void this.handleHttpRequest(req, res);
+      void this.handleHttpRequest(req, res).catch(() => res.destroy());
     });
 
     await new Promise<void>((resolve, reject) => {

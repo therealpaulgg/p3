@@ -181,6 +181,7 @@ export class AcpClient {
       this.stderrTail = (this.stderrTail + chunk).slice(-4000);
     });
 
+    proc.stdin.on("error", () => {}); // agy closed its input; its exit fails the pending requests
     proc.on("error", (err) => {
       this.failAllPending(new Error(`Failed to spawn ${this.binary} acp: ${err.message}`));
     });

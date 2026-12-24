@@ -253,7 +253,16 @@ export function createTelegramNotifyExtension(options: TelegramNotifyExtensionOp
     let replyGeneration = 0;
     let sessionContext: ExtensionContext | undefined;
 
-    const persist = () => saveState(statePath, state);
+    // Reply polling saves state from a timer, so a failed write (a full disk) must not end the session.
+    const persist = (next = state) => {
+      try { saveState(statePath, next); }
+      catch (error) { state.lastError = normalizeText(`State not saved: ${error instanceof Error ? error.message : String(error)}`, 160); }
+    };
+    // Every session shares this file: a delivery here must not undo /notify off in another one.
+    const persistDelivery = () => {
+      const { enabled, repliesEnabled, testPassedAt } = loadState(statePath);
+      persist({ ...state, enabled, repliesEnabled, testPassedAt });
+    };
     const isEnabled = () => eligible && state.enabled;
     // Replies route to the primary only; a second poller would steal its updates.
     const areRepliesEnabled = () => isEnabled() && state.repliesEnabled && !isBackgroundSubagent(env);
@@ -271,7 +280,7 @@ export function createTelegramNotifyExtension(options: TelegramNotifyExtensionOp
 
     const recordFailure = (ctx: ExtensionContext, error: unknown) => {
       state.lastError = normalizeText(error instanceof Error ? error.message : String(error), 160);
-      persist();
+      persistDelivery();
       updateStatus(ctx);
       if (!warnedDeliveryFailure) {
         warnedDeliveryFailure = true;
@@ -292,7 +301,7 @@ export function createTelegramNotifyExtension(options: TelegramNotifyExtensionOp
       state.lastKind = intent.kind;
       state.lastFingerprint = digest;
       state.lastError = undefined;
-      persist();
+      persistDelivery();
       updateStatus(ctx);
       return { duplicate: false };
     };
@@ -309,7 +318,7 @@ export function createTelegramNotifyExtension(options: TelegramNotifyExtensionOp
         const replies = await receive(routeId);
         if (state.lastError) {
           state.lastError = undefined;
-          persist();
+          persistDelivery();
           updateStatus(ctx);
         }
         for (const reply of replies) {
@@ -425,6 +434,7 @@ export function createTelegramNotifyExtension(options: TelegramNotifyExtensionOp
           } catch (error) {
             state.enabled = false;
             recordFailure(ctx, error);
+            persist();
             ctx.ui.notify("Telegram test failed; notifications remain disabled.", "error");
           }
           return;
