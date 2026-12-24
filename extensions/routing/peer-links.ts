@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { MuxAgent } from "./mux.ts";
@@ -75,6 +75,23 @@ export function canMessage(sender: PeerIdentity, recipient: PeerIdentity): boole
   if (edge.kind === "user-directed") return true;
   return (edge.kind === undefined || edge.kind === "sibling") &&
     childOf(edge.parent, sender) && childOf(edge.parent, recipient);
+}
+
+/** Our core cannot look up an agent that connected to us from another machine (`user@host/t7`); the link vouches for it. */
+const FAR_PANE = /^[^/]+@[^/]+\//;
+const farAgent = (pane: string): MuxAgent => ({ id: pane, paneId: pane, terminalId: pane, kind: "pi", status: "remote", raw: undefined });
+
+export function linkedFarAgent(self: PeerIdentity, pane: string): MuxAgent | undefined {
+  return FAR_PANE.test(pane) && canMessage(self, { pane, terminal: pane }) ? farAgent(pane) : undefined;
+}
+
+export function linkedFarAgents(self: PeerIdentity): MuxAgent[] {
+  let files: string[];
+  try { files = readdirSync(root); } catch { return []; }
+  return files.filter((file) => file.startsWith("edge-") && file.includes(key(self.pane))).flatMap((file) => {
+    const other = read<Edge>(join(root, file))?.children?.find((child) => child.pane !== self.pane);
+    return (other && linkedFarAgent(self, other.pane)) ?? [];
+  });
 }
 
 export const peerIdentity = (agent: MuxAgent | undefined, pane: string): PeerIdentity => {
