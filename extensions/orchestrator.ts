@@ -1,38 +1,34 @@
 import { getMarkdownTheme, type ExtensionAPI, type ExtensionContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Markdown } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { mux, selfIdentity } from "./routing/mux.ts";
-import { canMessage, peerIdentity } from "./routing/peer-links.ts";
-import { showActivity } from "./routing/orchestrator-activity.ts";
+import { selfIdentity } from "./routing/mux.ts";
+import { connectedPeers, showActivity } from "./routing/orchestrator-activity.ts";
 import { MODE, orchestrating } from "./routing/orchestrator-state.ts";
 
 const PUBLISH = "publish_update";
 const instructions = `Orchestrator mode is ON. You are the user's single point of contact for connected agents.
 Answer the user's questions naturally in chat. Keep the conversation on topic. Do not narrate tool calls, handoffs, routine checks or retries.
 On background turns, finish with publish_update alone, normally without text. Include text only for significant findings, milestones, corrections or decisions that need the user. Group related news. Lead with the topic and outcome. Do not repeat published updates in chat.`;
-const chatMessage = (label: string, text: string) => `**${label}**  ────────────\n\n${text}`;
+const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const silent = () => ({ render: () => [], invalidate() {} });
 const backgroundTypes = new Set(["peer agent message", "github-pr-update", "github-pr-milestone", "bash-job-complete",
   "subagent-completion", "subagent-question", "subagent-message", "subagent-notification"]);
 
 async function peerStatus(pi: ExtensionAPI, pane: string): Promise<string> {
-  const agents = await mux().listAgents(pi);
-  const self = peerIdentity(agents?.find(agent => agent.paneId === pane), pane);
+  const agents = await connectedPeers(pi, pane);
   const counts = new Map<string, number>();
-  let total = 0;
-  for (const agent of agents ?? []) {
-    if (agent.kind !== "pi" || !agent.paneId || !agent.terminalId || agent.paneId === pane || agent.status === "exited") continue;
-    if (!canMessage(self, peerIdentity(agent, agent.paneId))) continue;
+  for (const agent of agents) {
     const state = agent.status === "idle" ? "waiting" : agent.status;
     counts.set(state, (counts.get(state) ?? 0) + 1);
-    total++;
   }
-  return [`${total} connected`, ...Array.from(counts, ([state, count]) => `${count} ${state}`)].join(" · ");
+  return [`${agents.length} connected`, ...Array.from(counts, ([state, count]) => `${count} ${state}`)].join(" · ");
 }
 
 export default function orchestrator(pi: ExtensionAPI) {
   if (!("registerToolRenderer" in pi) || typeof pi.registerToolRenderer !== "function") return;
   let enabled = false;
+  let theme: ExtensionContext["ui"]["theme"];
+  let messageTime: number | undefined;
   let direct = false;
   let background = false;
   let stopStatus: (() => void) | undefined;
@@ -44,7 +40,7 @@ export default function orchestrator(pi: ExtensionAPI) {
     const tools = pi.getActiveTools();
     if (on !== tools.includes(PUBLISH)) pi.setActiveTools(on ? [...tools, PUBLISH] : tools.filter(name => name !== PUBLISH));
     if (!on) return;
-    ctx.ui.setHiddenThinkingLabel("");
+    theme = ctx.ui.theme;
     ctx.ui.setStatus(MODE, "Orchestrator");
     const { id, backend } = selfIdentity();
     let stopped = false;
@@ -61,7 +57,6 @@ export default function orchestrator(pi: ExtensionAPI) {
       stopped = true;
       clearTimeout(timer);
       ctx.ui.setStatus(MODE, undefined);
-      ctx.ui.setHiddenThinkingLabel();
       stopStatus = undefined;
     };
   }
@@ -79,17 +74,17 @@ export default function orchestrator(pi: ExtensionAPI) {
     },
   });
   pi.registerCommand("activity", {
-    description: "Browse this session’s messages and tool activity",
-    async handler(_args, ctx) { if (ctx.mode === "tui") await showActivity(ctx); },
+    description: "View connected agents and their latest updates",
+    async handler(_args, ctx) { if (ctx.mode === "tui") await showActivity(pi, ctx); },
   });
 
   pi.on("before_agent_start", event => {
     if (enabled) return { systemPrompt: `${event.systemPrompt}\n\n${instructions}` };
   });
   pi.registerMarkdownTransformer((text, ctx) => {
-    if (!enabled) return text;
-    if (ctx.messageType === "assistant-thinking") return "";
-    return ctx.messageType === "assistant" && text.trim() ? chatMessage("Reply", text) : text;
+    if (!enabled || ctx.messageType !== "assistant" || !text.trim()) return text;
+    const time = ctx.timestamp ? Date.parse(ctx.timestamp) : messageTime;
+    return time ? `${theme.fg("dim", clock.format(time))}\n\n${text}` : text;
   });
 
   type Renderers = Pick<ToolDefinition, "renderShell" | "renderCall" | "renderResult">;
@@ -104,15 +99,18 @@ export default function orchestrator(pi: ExtensionAPI) {
       if (!enabled || direct || !background) throw new Error("Answer direct requests in chat. This tool is for background turns only.");
       const update = text?.trim();
       return { content: [{ type: "text", text: update ? "Update published." : "Finished silently." }],
-        details: { text: update }, terminate: true };
+        details: { text: update, timestamp: Date.now() }, terminate: true };
     },
     renderShell: "self", renderCall: silent,
-    renderResult(result) {
-      return result.details?.text ? new Markdown(chatMessage("Update", result.details.text), 1, 0, getMarkdownTheme()) : silent();
+    renderResult(result, _options, theme) {
+      if (!result.details?.text) return silent();
+      const time = result.details.timestamp ? theme.fg("dim", clock.format(result.details.timestamp)) : "";
+      return new Markdown(`${theme.fg("accent", "Update")}  ${time}\n\n${result.details.text}`, 1, 0, getMarkdownTheme());
     },
   });
 
   pi.on("message_start", ({ message }) => {
+    if (message.role === "assistant") messageTime = message.timestamp;
     if (message.role === "user") direct = true;
     if (message.role === "custom" && backgroundTypes.has(message.customType)) background = true;
   });
