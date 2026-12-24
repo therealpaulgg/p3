@@ -1,6 +1,7 @@
 import { orchestrating } from "./orchestrator-state.ts";
 import { randomUUID } from "node:crypto";
 import { realpathSync, rmSync } from "node:fs";
+import { hostname, userInfo } from "node:os";
 import { resolve } from "node:path";
 import type { Server } from "node:net";
 import { StringEnum } from "@earendil-works/pi-ai";
@@ -8,13 +9,14 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import type { Route } from "./policy.ts";
 import { Type } from "typebox";
 import { readHerdrSessionId, waitForHerdrAgentReady } from "./herdr.ts";
-import { mux, detectMux, selfIdentity, selfPlacement } from "./mux.ts";
+import { mux, detectMux, selfIdentity, selfPlacement, type MuxAgent } from "./mux.ts";
 import { registerRoutedSessionIdentity } from "./session-identity.ts";
 import { orchestrationErrorResult, type OrchestrationErrorDetails } from "./errors.ts";
 import { pathForResultRef } from "./artifacts.ts";
 import { prepareEvidence } from "./evidence.ts";
 import { listBranchWork, readBranchWork, withBranchWorkLock, writeBranchWork, type BranchWork } from "./branch-work.ts";
-import { formatPeerInbox, peerInboxPath, peerMessageStatus, sendPeerMessage, startPeerInbox, type PeerMessage, type PeerMessageState } from "./peer-messages.ts";
+import { formatPeerInbox, outboxPath, peerInboxPath, peerMessageStatus, sendPeerMessage, startPeerInbox, type PeerMessage, type PeerMessageState } from "./peer-messages.ts";
+import { openPeerBridge } from "./peer-ssh.ts";
 import { shouldInterruptPeer } from "./peer-priority.ts";
 import { real, removalBlocker, removeWorktree, within } from "./worktree-cleanup.ts";
 import { canMessage, connectSiblings, connectUserDirected, disconnectSiblings, disconnectUserDirected, peerIdentity, recordChild } from "./peer-links.ts";
@@ -95,7 +97,15 @@ export function registerIndependentAgentTools(pi: ExtensionAPI, resolveModel: (c
   // After the user aborts a turn, peer messages wait for the user's next prompt instead of starting a turn.
   let holdForPrompt = false;
   let selfAbort = false;
-  const getAgent = async (target: string) => (await mux().getAgent(pi, target))!;
+  const bridges = new Map<string, () => void>();
+  const getAgent = async (target: string): Promise<MuxAgent> => {
+    const self = selfIdentity().id;
+    // Our core cannot look up the agent that connected to us from another machine (`user@host/t7`); the link vouches for it.
+    if (self && /^[^/]+@[^/]+\//.test(target) && canMessage({ pane: self, terminal: self }, { pane: target, terminal: target })) {
+      return { id: target, paneId: target, terminalId: target, kind: "pi", status: "unknown", raw: undefined };
+    }
+    return (await mux().getAgent(pi, target))!;
+  };
   const unauthorized = () => new Error("Peer messaging is not connected for these agents. The common primary can connect siblings; an endpoint can connect directly to another live agent for a named task only when the user explicitly requests it in that agent's interactive turn. Otherwise route via the launching primary.");
   const deliver = (message: PeerMessage, content: string, urgent: boolean) => {
     const receipt = receipts.get(message.id);
@@ -214,6 +224,8 @@ export function registerIndependentAgentTools(pi: ExtensionAPI, resolveModel: (c
   pi.on("session_shutdown", () => {
     if (inbox) { inbox.close(); inbox = undefined; }
     if (inboxPath) { rmSync(inboxPath, { force: true }); inboxPath = undefined; }
+    for (const close of bridges.values()) close();
+    bridges.clear();
     activeContext = undefined;
     directTurn = undefined;
     pendingInteractive = undefined;
@@ -410,10 +422,16 @@ export function registerIndependentAgentTools(pi: ExtensionAPI, resolveModel: (c
   pi.registerTool({
     name: "peer_connection",
     label: "Peer Connection",
-    description: "Connect two workspace_agent children as their common launching primary for a named task. Alternatively, when the user directly asks you to coordinate with an existing agent in this interactive turn, connect yourself to that live agent for a named task without a second confirmation. Resolve a uniquely identified agent by role or name; ask only if multiple agents match. Either endpoint may disconnect a user-directed connection. Do not connect unsolicited agents discovered while browsing PRs.",
+    description: "Connect two workspace_agent children as their common launching primary for a named task. Alternatively, when the user directly asks you to coordinate with an existing agent in this interactive turn, connect yourself to that live agent for a named task without a second confirmation. Resolve a uniquely identified agent by role or name; ask only if multiple agents match. Either endpoint may disconnect a user-directed connection. An agent on another Herdr Core machine is addressed as machine/t7; that connection lasts until this Pi session ends or reloads. Wait for connect to return before messaging. Do not connect unsolicited agents discovered while browsing PRs.",
     parameters: PeerConnectionParams,
     async execute(_id, params) {
       const { paneId } = await requirePane(pi);
+      const bridged = [params.first, params.second].find((target) => bridges.has(target));
+      if (params.action === "disconnect" && bridged) {
+        bridges.get(bridged)!();
+        bridges.delete(bridged);
+        return { content: [{ type: "text" as const, text: `Disconnected ${paneId} and ${bridged}.` }], details: { first: paneId, second: bridged } };
+      }
       const parent = peerIdentity(await getAgent(paneId), paneId);
       const firstAgent = await getAgent(params.first);
       const secondAgent = await getAgent(params.second);
@@ -432,7 +450,17 @@ export function registerIndependentAgentTools(pi: ExtensionAPI, resolveModel: (c
           if (!directTurn || Date.now() - directTurn.at > 300_000) {
             throw new Error("Direct connection is available during a fresh interactive user turn, not from peer or extension messages. Do not connect agents based on unsolicited PR browsing.");
           }
-          connectUserDirected(parent, other, params.task.trim());
+          if (other.pane.includes("/")) {
+            bridges.get(other.pane)?.();
+            bridges.delete(other.pane);
+            const self = `${userInfo().username}@${hostname().split(".")[0]}/${paneId}`;
+            const close = await openPeerBridge({ local: paneId, remote: other.pane, task: params.task.trim() }, self, (reason) => {
+              if (bridges.get(other.pane) !== close) return;
+              bridges.delete(other.pane);
+              if (activeContext?.hasUI) activeContext.ui.notify(`Lost the peer connection to ${other.pane}: ${reason}`, "warning");
+            });
+            bridges.set(other.pane, close);
+          } else connectUserDirected(parent, other, params.task.trim());
           directTurn = undefined;
         }
       } else if (first.pane === parent.pane || second.pane === parent.pane) {
@@ -458,7 +486,7 @@ export function registerIndependentAgentTools(pi: ExtensionAPI, resolveModel: (c
       if (!canMessage(peerIdentity(await getAgent(paneId), paneId), peerIdentity(recipient, recipient.paneId!))) throw unauthorized();
       const id = randomUUID();
       failure.stage = "message_submission"; failure.retrySafe = "unknown"; failure.ids = { messageId: id, recipientPaneId: recipient.paneId };
-      await sendPeerMessage(peerInboxPath(recipient.paneId!), { id, senderPane: paneId, text: params.text, supersedes: params.supersedes, evidence: evidence.text || undefined });
+      await sendPeerMessage(outboxPath(paneId, recipient.paneId!), { id, senderPane: paneId, text: params.text, supersedes: params.supersedes, evidence: evidence.text || undefined });
       return { content: [{ type: "text" as const, text: `Message ${id} queued for ${recipient.name ?? recipient.paneId}. Check delivery with peer_message_status; a queued receipt does not mean the agent has read it.` }], details: { id, recipientPane: recipient.paneId } };
       } catch (error) { return orchestrationErrorResult(error, "message_agent", { ...failure, nextAction: "Check peer_message_status using the retained message ID before resending; timeout is not proof of non-delivery." }); }
     },
@@ -483,7 +511,7 @@ export function registerIndependentAgentTools(pi: ExtensionAPI, resolveModel: (c
     async execute(_id, params) {
       const { paneId } = await requirePane(pi);
       const recipient = await getAgent(params.target);
-      const state = await peerMessageStatus(peerInboxPath(recipient.paneId!), params.id, paneId);
+      const state = await peerMessageStatus(outboxPath(paneId, recipient.paneId!), params.id, paneId);
       return { content: [{ type: "text" as const, text: `${params.id}: ${state}` }], details: { id: params.id, state } };
     },
   });

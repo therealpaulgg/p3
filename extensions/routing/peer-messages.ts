@@ -35,10 +35,13 @@ export function formatPeerInbox(
 
 export const peerInboxPath = (paneId: string) => join(tmpdir(), `pi-peer-${process.getuid?.() ?? "local"}-${createHash("sha256").update(paneId).digest("hex").slice(0, 20)}.sock`);
 
+/** Where `from` sends messages for `to`; an agent on another machine (`machine/t7`) is reached through that pair's bridge. */
+export const outboxPath = (from: string, to: string) => peerInboxPath(to.includes("/") ? `${from}>${to}` : to);
+
 export async function startPeerInbox(
   path: string,
   receive: (message: PeerMessage) => Promise<void>,
-  status: (id: string, senderPane: string) => PeerMessageState | undefined,
+  status: (id: string, senderPane: string) => PeerMessageState | undefined | Promise<PeerMessageState | undefined>,
 ): Promise<Server> {
   rmSync(path, { force: true });
   const server = createServer((socket) => {
@@ -53,7 +56,7 @@ export async function startPeerInbox(
       try {
         const request = JSON.parse(input.slice(0, end)) as PeerRequest;
         if (request.type === "status") {
-          socket.end(`${JSON.stringify({ state: status(request.id, request.senderPane) ?? "unknown" })}\n`);
+          void Promise.resolve(status(request.id, request.senderPane)).then((state) => socket.end(`${JSON.stringify({ state: state ?? "unknown" })}\n`), (error) => socket.end(`error: ${String(error)}\n`));
         } else if (request.type === "message") {
           void receive(request.message).then(() => socket.end("ok\n"), (error) => socket.end(`error: ${String(error)}\n`));
         } else socket.end("error: invalid request\n");
