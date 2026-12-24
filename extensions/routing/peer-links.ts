@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { MuxAgent } from "./mux.ts";
@@ -75,6 +75,51 @@ export function canMessage(sender: PeerIdentity, recipient: PeerIdentity): boole
   if (edge.kind === "user-directed") return true;
   return (edge.kind === undefined || edge.kind === "sibling") &&
     childOf(edge.parent, sender) && childOf(edge.parent, recipient);
+}
+
+const sessionPath = (sessionId: string) => join(root, `session-${key(sessionId)}.json`);
+
+/** Several reopened sessions move their links at once, and one link can name two of them. */
+function withLinksLock(operation: () => void): void {
+  const lock = join(root, "move.lock");
+  for (let attempt = 0; ; attempt++) {
+    try { mkdirSync(lock, { mode: 0o700 }); break; } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || attempt >= 100) throw error;
+      const held = statSync(lock, { throwIfNoEntry: false });
+      if (held && Date.now() - held.mtimeMs > 10_000) try { rmdirSync(lock); } catch { /* another session cleared it */ }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+  }
+  try { operation(); } finally { rmdirSync(lock); }
+}
+
+function moveLinks(from: PeerIdentity, to: PeerIdentity): void {
+  const move = (identity: PeerIdentity) => same(identity, from) ? to : identity;
+  for (const file of readdirSync(root).filter((name) => /^(child|edge)-.*\.json$/.test(name))) {
+    const path = join(root, file);
+    const link = read<ChildLink & Partial<SiblingLink>>(path);
+    const parties = link ? [link.child, link.parent, ...(link.children ?? [])].filter(Boolean) : [];
+    // A connection to another machine ended with the old process.
+    if (!link || !parties.some((party) => same(party, from)) || parties.some((party) => party.pane.includes("/"))) continue;
+    const moved = { ...link, ...(link.parent && { parent: move(link.parent) }), ...(link.child && { child: move(link.child) }),
+      ...(link.children && { children: link.children.map(move) }) };
+    const target = moved.children ? edgePath(moved.children[0].pane, moved.children[1].pane) : childPath(moved.child.pane);
+    write(target, moved);
+    if (target !== path) rmSync(path, { force: true });
+  }
+}
+
+/**
+ * Links name terminals, and a session reopened after a crash gets a new one. Remembers where each session
+ * runs and moves its links along. `check` says what is in the old terminal now. Returns the old terminal if links moved.
+ */
+export async function followSession(sessionId: string, self: PeerIdentity, check: (previous: PeerIdentity) => Promise<"gone" | "same session" | "other">): Promise<PeerIdentity | undefined> {
+  const previous = read<PeerIdentity>(sessionPath(sessionId));
+  const found = previous && !same(previous, self) ? await check(previous) : undefined;
+  if (found === "same session") return undefined;
+  if (found === "gone") withLinksLock(() => moveLinks(previous!, self));
+  write(sessionPath(sessionId), self);
+  return found === "gone" ? previous : undefined;
 }
 
 /** Our core cannot look up an agent that connected to us from another machine (`user@host/t7`); the link vouches for it. */
