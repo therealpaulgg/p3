@@ -24,6 +24,8 @@ const WIDGET_KEY = "p3-bash-jobs";
 /** Request to stop every running job, e.g. when a routed worker is cancelled while idle. */
 export const BASH_STOP_EVENT = "bash-background:stop";
 
+const CARRIED = Symbol.for("p3:bash-jobs");
+
 type BashResult = AgentToolResult<BashToolDetails | undefined>;
 type Outcome = { result: BashResult } | { error: unknown };
 
@@ -42,6 +44,9 @@ interface Job {
   /** Resolves after the job's outcome has been recorded. */
   done: Promise<void>;
 }
+
+/** Jobs still running when /reload replaces this extension; the next instance in this process takes them over. */
+const carried = globalThis as typeof globalThis & { [CARRIED]?: { sessionId: string; jobs: Job[] } };
 
 const textOf = (result: BashResult | undefined) =>
   result?.content.map((block) => (block.type === "text" ? block.text : "")).join("") ?? "";
@@ -445,6 +450,19 @@ export default function bashBackground(pi: ExtensionAPI) {
     for (const job of jobs.values()) void stopJob(job);
   });
 
+  const adoptJobs = ({ jobs: running }: { jobs: Job[] }) => {
+    for (const job of running) {
+      jobs.set(job.id, job);
+      job.done = job.done.then(() => {
+        refreshUi();
+        if (job.state !== "stopped" && !disposed) notifyCompletion(job);
+        publishPending();
+      });
+    }
+    refreshUi();
+    publishPending();
+  };
+
   pi.on("session_start", (_event, ctx) => {
     if (installed || ctx.mode !== "tui") return;
     const current = pi.getAllTools().find((tool) => tool.name === "bash");
@@ -456,9 +474,12 @@ export default function bashBackground(pi: ExtensionAPI) {
     installed = true;
     if (ctx.hasUI) uiCtx = ctx;
     install(ctx.cwd);
+    const left = carried[CARRIED];
+    delete carried[CARRIED];
+    if (left?.sessionId === ctx.sessionManager.getSessionId()) adoptJobs(left);
   });
 
-  pi.on("session_shutdown", () => {
+  pi.on("session_shutdown", (event, ctx) => {
     disposed = true;
     unwatchStop();
     clearInterval(refreshTimer);
@@ -469,8 +490,9 @@ export default function bashBackground(pi: ExtensionAPI) {
     repaintWidget = undefined;
     try { uiCtx?.ui.setWidget(WIDGET_KEY, undefined); } catch { /* the UI may already be gone */ }
     uiCtx = undefined;
-    for (const job of jobs.values()) {
-      if (job.state !== "running") continue;
+    const running = [...jobs.values()].filter((job) => job.state === "running");
+    if (event.reason === "reload" && running.length) carried[CARRIED] = { sessionId: ctx.sessionManager.getSessionId(), jobs: running };
+    else for (const job of running) {
       job.state = "stopped";
       job.controller.abort();
     }
