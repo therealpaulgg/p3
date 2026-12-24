@@ -15,6 +15,7 @@
   ],
   "pi": {
     "extensions": [
+      "./extensions/orchestrator.ts",
       "./extensions/agent-grants.ts",
       "./extensions/antigravity-acp.ts",
       "./extensions/bash-background.ts",

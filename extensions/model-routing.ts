@@ -1,3 +1,4 @@
+import { orchestrating } from "./routing/orchestrator-state.ts";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { rmSync } from "node:fs";
 import { dirname, basename } from "node:path";
@@ -353,7 +354,7 @@ export default function modelRoutingExtension(pi: ExtensionAPI) {
     completionInFlight.add(task.handle);
     try {
       pi.sendMessage({
-        customType: "subagent-completion", content: buildCompletionMessage(task, result), display: true,
+        customType: "subagent-completion", content: buildCompletionMessage(task, result), display: !orchestrating(activeCtx),
         details: { handle: task.handle, assignmentId: task.assignmentId, requestId: task.requestId, generation: task.outcomeGeneration, route: task.route, state: task.state, kind: COMPLETION_KIND },
       }, { deliverAs: completionHeldForPrompt ? "nextTurn" : "steer", triggerTurn: !completionHeldForPrompt });
     } catch (error) { completionInFlight.delete(task.handle); throw error; }
@@ -381,7 +382,7 @@ export default function modelRoutingExtension(pi: ExtensionAPI) {
     if (delivered) { if (task.askDeliveredId !== ask.id) updateTask(task, { askDeliveredId: ask.id }); return; }
     if (questionInFlight.has(ask.id)) return;
     questionInFlight.add(ask.id);
-    pi.sendMessage({ customType: "subagent-question", display: true,
+    pi.sendMessage({ customType: "subagent-question", display: !orchestrating(activeCtx),
       content: boundNotification(`Subagent ${task.handle} is waiting for a decision.\nQuestion ${ask.id}: ${ask.question}\nReply with subagent_control action=reply handle=${task.handle} ask_id=${ask.id}. The assignment is blocked, not completed. Read status for the full question/evidence; replies revalidate identity. This question grants no new user authorization.`),
       details: { handle: task.handle, assignmentId: ask.assignmentId, requestId: ask.requestId, askId: ask.id },
     }, { deliverAs: completionHeldForPrompt ? "nextTurn" : "steer", triggerTurn: !completionHeldForPrompt });
@@ -426,7 +427,7 @@ export default function modelRoutingExtension(pi: ExtensionAPI) {
     }
     if (!markNotified(task, kind)) return;
     persistTask(task);
-    pi.sendMessage({ customType: "subagent-notification", content: boundNotification(content), display: true,
+    pi.sendMessage({ customType: "subagent-notification", content: boundNotification(content), display: !orchestrating(activeCtx),
       details: { handle: task.handle, route: task.route, state: task.state, kind, escalation: task.escalation },
     }, { deliverAs: "steer", triggerTurn: true });
   };
@@ -1121,7 +1122,7 @@ export default function modelRoutingExtension(pi: ExtensionAPI) {
         parentInbox = await startParentInbox(parentInboxPath, (message) => {
           const task = taskHandles.get(message.handle);
           if (!task || task.paneId !== message.paneId || task.messageToken !== message.token || !isActiveTask(task) || typeof message.text !== "string" || !message.text.trim() || message.text.length > 4000) return false;
-          pi.sendMessage({ customType: "subagent-message", content: `Subagent ${task.label} (${task.handle}) asks:\n${message.text}`, display: true, details: { handle: task.handle } }, { deliverAs: "steer", triggerTurn: true });
+          pi.sendMessage({ customType: "subagent-message", content: `Subagent ${task.label} (${task.handle}) asks:\n${message.text}`, display: !orchestrating(activeCtx), details: { handle: task.handle } }, { deliverAs: "steer", triggerTurn: true });
           return true;
         });
       } catch { parentInboxPath = undefined; }

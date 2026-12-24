@@ -1,3 +1,4 @@
+import { orchestrating } from "./routing/orchestrator-state.ts";
 import { BASH_PENDING_EVENT } from "./routing/activity-signals.ts";
 export { BASH_PENDING_EVENT } from "./routing/activity-signals.ts";
 import { randomUUID } from "node:crypto";
@@ -111,7 +112,7 @@ export default function bashBackground(pi: ExtensionAPI) {
 
   const widgetLines = (ctx: ExtensionContext) => {
     const running = [...jobs.values()].filter((job) => job.state === "running");
-    if (!running.length) return [];
+    if (!running.length || orchestrating(ctx)) return [];
     const theme = ctx.ui.theme;
     return [
       `${theme.fg("dim", "╭─")} ${theme.fg("accent", theme.bold(`Bash jobs · ${running.length} running`))}${theme.fg("muted", " · /bash-jobs")}`,
@@ -235,7 +236,7 @@ export default function bashBackground(pi: ExtensionAPI) {
       pi.sendMessage({
         customType: COMPLETION_TYPE,
         content,
-        display: true,
+        display: !orchestrating(uiCtx),
         details: { jobId: job.id, state: job.state, exitCode: job.exitCode },
       }, { deliverAs: "steer", triggerTurn: true });
     } catch {

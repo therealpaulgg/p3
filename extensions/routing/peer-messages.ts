@@ -9,6 +9,30 @@ export type PeerMessageState = "queued" | "delivered" | "acknowledged" | "supers
 export type PeerRequest = { type: "message"; message: PeerMessage } | { type: "status"; id: string; senderPane: string };
 const LIMIT = 1024 * 1024;
 
+export function formatPeerInbox(
+  entries: readonly { message: PeerMessage; state: PeerMessageState }[],
+  { message, before }: { message?: number; before?: number },
+): string {
+  if (message !== undefined) {
+    const receipt = entries[message - 1];
+    if (!receipt) return "No such inbox message.";
+    const { senderPane, id, text } = receipt.message;
+    return `#${message} [${receipt.state}] from ${senderPane.slice(0, 80)} · ${id.slice(0, 128)}\n${text}`;
+  }
+  if (!entries.length) return "No peer messages received since this Pi process started.";
+  const end = Math.min(entries.length, before === undefined ? entries.length : before - 1);
+  if (!end) return "No older peer messages.";
+  const start = Math.max(0, end - 10);
+  const lines = [`${entries.length} total · open with message=<number>${start ? ` · older: before=${start + 1}` : ""}`];
+  for (let i = end - 1; i >= start; i--) {
+    const { state, message: item } = entries[i];
+    const text = item.text.replace(/\s+/g, " ").trim();
+    const preview = text.length > 160 ? `${text.slice(0, 159)}…` : text;
+    lines.push(`#${i + 1} [${state}] ${item.senderPane.slice(0, 80)}: ${preview}`);
+  }
+  return lines.join("\n");
+}
+
 export const peerInboxPath = (paneId: string) => join(tmpdir(), `pi-peer-${process.getuid?.() ?? "local"}-${createHash("sha256").update(paneId).digest("hex").slice(0, 20)}.sock`);
 
 export async function startPeerInbox(

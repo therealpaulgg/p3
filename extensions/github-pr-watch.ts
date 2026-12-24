@@ -1,3 +1,4 @@
+import { orchestrating } from "./routing/orchestrator-state.ts";
 import { GITHUB_WATCH_EVENT } from "./routing/activity-signals.ts";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { markBranchWorkMerged, removeMergedWorktrees } from "./routing/worktree-cleanup.ts";
@@ -263,7 +264,7 @@ export default function githubPullRequestWatchExtension(pi: ExtensionAPI): void 
   const deliverFollowUp = (content: string) => pi.sendMessage({
     customType: "github-pr-update",
     content,
-    display: true,
+    display: !orchestrating(activeContext),
     details: {},
   }, { deliverAs: "followUp", triggerTurn: true });
 
@@ -283,7 +284,7 @@ export default function githubPullRequestWatchExtension(pi: ExtensionAPI): void 
   const deliverNow = (content: string) => pi.sendMessage({
     customType: "github-pr-milestone",
     content,
-    display: true,
+    display: !orchestrating(activeContext),
     details: {},
   }, { deliverAs: "steer", triggerTurn: true });
 
