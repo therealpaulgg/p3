@@ -26,6 +26,7 @@
       "./extensions/github-pr-watch.ts",
       "./extensions/jev-compaction.ts",
       "./extensions/model-routing.ts",
+      "./extensions/orchestrator.ts",
       "./extensions/reasoning-ceiling.ts",
       "./extensions/session-naming.ts",
       "./extensions/model-style.ts",

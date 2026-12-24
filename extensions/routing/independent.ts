@@ -1,3 +1,4 @@
+import { orchestrating } from "./orchestrator-state.ts";
 import { randomUUID } from "node:crypto";
 import { realpathSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
@@ -101,11 +102,11 @@ export function registerIndependentAgentTools(pi: ExtensionAPI, resolveModel: (c
     if (!receipt || receipt.state === "superseded") return;
     // A disconnected edge also cancels messages that were queued before the disconnect.
     if (!canMessage(receipt.sender, receipt.recipient)) { receipt.state = "superseded"; return; }
-    const custom = { customType: "peer agent message", display: true, content, details: { id: message.id, senderPane: message.senderPane } };
+    const custom = { customType: "peer agent message", display: !orchestrating(activeContext), content, details: { id: message.id, senderPane: message.senderPane } };
     if (holdForPrompt) {
       // nextTurn messages survive aborts, so they are not tracked in sent.
       pi.sendMessage(custom, { deliverAs: "nextTurn" });
-      if (activeContext?.hasUI) activeContext.ui.notify(`Peer message from ${message.senderPane} held for your next prompt`, "info");
+      if (activeContext?.hasUI && custom.display) activeContext.ui.notify(`Peer message from ${message.senderPane} held for your next prompt`, "info");
       return;
     }
     sent.add(message.id);

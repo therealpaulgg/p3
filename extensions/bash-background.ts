@@ -1,3 +1,4 @@
+import { orchestrating } from "./routing/orchestrator-state.ts";
 import { BASH_PENDING_EVENT } from "./routing/activity-signals.ts";
 export { BASH_PENDING_EVENT } from "./routing/activity-signals.ts";
 import { randomUUID } from "node:crypto";
@@ -235,7 +236,7 @@ export default function bashBackground(pi: ExtensionAPI) {
       pi.sendMessage({
         customType: COMPLETION_TYPE,
         content,
-        display: true,
+        display: !orchestrating(uiCtx),
         details: { jobId: job.id, state: job.state, exitCode: job.exitCode },
       }, { deliverAs: "steer", triggerTurn: true });
     } catch {
