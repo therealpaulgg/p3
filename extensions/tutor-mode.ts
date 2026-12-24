@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { PUBLISH } from "./routing/orchestrator-state.ts";
+import { orchestrating, PUBLISH } from "./routing/orchestrator-state.ts";
 
 const STATE_ENTRY = "tutor-mode-state";
 const PROGRESS_PATH = ".pi/tutor-progress.md";
@@ -91,17 +91,22 @@ export default function tutorModeExtension(pi: ExtensionAPI): void {
     );
   }
 
-  function applyTutorTools(): void {
+  // The saved list predates any /orchestrator toggle since, so take that mode's tool from its current state.
+  function setTools(tools: string[], ctx: ExtensionContext): void {
+    pi.setActiveTools(unique([...tools.filter((name) => name !== PUBLISH), ...(orchestrating(ctx) ? [PUBLISH] : [])]));
+  }
+
+  function applyTutorTools(ctx: ExtensionContext): void {
     if (toolsBeforeTutorMode === undefined) toolsBeforeTutorMode = pi.getActiveTools();
-    pi.setActiveTools(unique([
+    setTools([
       ...toolsBeforeTutorMode.filter((name) => ALLOWED_TOOLS.has(name)),
       PROGRESS_TOOL,
       BUILD_TOOL,
-    ]));
+    ], ctx);
   }
 
-  function restoreTools(): void {
-    if (toolsBeforeTutorMode) pi.setActiveTools(toolsBeforeTutorMode);
+  function restoreTools(ctx: ExtensionContext): void {
+    if (toolsBeforeTutorMode) setTools(toolsBeforeTutorMode, ctx);
     toolsBeforeTutorMode = undefined;
   }
 
@@ -121,10 +126,10 @@ export default function tutorModeExtension(pi: ExtensionAPI): void {
     enabled = next;
     if (enabled) {
       await ensureProgressFile(ctx.cwd);
-      applyTutorTools();
+      applyTutorTools(ctx);
       if (ctx.hasUI) ctx.ui.notify(`Tutor mode enabled. Source is read-only; ${PROGRESS_PATH} is writable.`, "info");
     } else {
-      restoreTools();
+      restoreTools(ctx);
       if (ctx.hasUI) ctx.ui.notify("Tutor mode disabled. Full tool access restored.", "info");
     }
     updateStatus(ctx);
@@ -266,7 +271,7 @@ export default function tutorModeExtension(pi: ExtensionAPI): void {
 
     if (enabled) {
       await ensureProgressFile(ctx.cwd);
-      applyTutorTools();
+      applyTutorTools(ctx);
     }
     updateStatus(ctx);
   });
@@ -286,9 +291,9 @@ export default function tutorModeExtension(pi: ExtensionAPI): void {
         : undefined;
     }
     if (enabled) {
-      applyTutorTools();
+      applyTutorTools(ctx);
     } else if (wasEnabled && toolsBeforeBranchChange) {
-      pi.setActiveTools(toolsBeforeBranchChange);
+      setTools(toolsBeforeBranchChange, ctx);
     }
     updateStatus(ctx);
   });

@@ -687,6 +687,10 @@ export default function modelRoutingExtension(pi: ExtensionAPI) {
         updateTask(task, { paneClosedAt: Date.now() });
       }
     }
+    // An open worker learns from the manifest that its assignment is over, so an unsaved stop is not a stop.
+    if (!task.paneClosedAt) try { writeManifests(); } catch (error) {
+      throw orchestrationError(error, "stop", { stage: "stop_record", retrySafe: true, ids: { handle: task.handle, paneId: task.paneId }, nextAction: "The worker was interrupted, but the stop could not be saved, so it may still accept another turn. Free disk space, then repeat stop or close its pane." });
+    }
     return `Stopped subagent ${task.handle}${closePane ? " and closed its pane" : ""}; external effects were not rolled back`;
   };
 
