@@ -3,7 +3,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { redactSensitiveText } from "../advisor/context.ts";
 import { mux, selfIdentity, type MuxAgent } from "./mux.ts";
-import { canMessage, peerIdentity } from "./peer-links.ts";
+import { canMessage, linkedFarAgents, peerIdentity } from "./peer-links.ts";
 
 const clean = (text: string) => redactSensitiveText(stripVTControlCharacters(text).replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, " "));
 const preview = (text: string) => clean(text.slice(0, 500)).replace(/\s+/g, " ").trim();
@@ -16,8 +16,9 @@ export async function connectedPeers(pi: ExtensionAPI, pane: string) {
   const agents = await mux().listAgents(pi);
   if (!agents) throw new Error("Peer status unavailable");
   const self = peerIdentity(agents.find(agent => agent.paneId === pane), pane);
-  return agents.filter(agent => agent.kind === "pi" && agent.paneId && agent.terminalId && agent.paneId !== pane &&
+  const local = agents.filter(agent => agent.kind === "pi" && agent.paneId && agent.terminalId && agent.paneId !== pane &&
     agent.status !== "exited" && canMessage(self, peerIdentity(agent, agent.paneId)));
+  return [...local, ...linkedFarAgents(self)];
 }
 
 type Note = { time: string; incoming: boolean; text: string };

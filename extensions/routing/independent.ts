@@ -19,7 +19,7 @@ import { formatPeerInbox, outboxPath, peerInboxPath, peerMessageStatus, sendPeer
 import { openPeerBridge } from "./peer-ssh.ts";
 import { shouldInterruptPeer } from "./peer-priority.ts";
 import { real, removalBlocker, removeWorktree, within } from "./worktree-cleanup.ts";
-import { canMessage, connectSiblings, connectUserDirected, disconnectSiblings, disconnectUserDirected, peerIdentity, recordChild } from "./peer-links.ts";
+import { canMessage, connectSiblings, connectUserDirected, disconnectSiblings, disconnectUserDirected, linkedFarAgent, peerIdentity, recordChild } from "./peer-links.ts";
 
 const WorkspaceAgentParams = Type.Object({
   action: StringEnum(["create", "open"] as const, { description: "Create a worktree or open an existing one as a Herdr workspace (a space in the Herdr App)" }),
@@ -100,11 +100,7 @@ export function registerIndependentAgentTools(pi: ExtensionAPI, resolveModel: (c
   const bridges = new Map<string, () => void>();
   const getAgent = async (target: string): Promise<MuxAgent> => {
     const self = selfIdentity().id;
-    // Our core cannot look up the agent that connected to us from another machine (`user@host/t7`); the link vouches for it.
-    if (self && /^[^/]+@[^/]+\//.test(target) && canMessage({ pane: self, terminal: self }, { pane: target, terminal: target })) {
-      return { id: target, paneId: target, terminalId: target, kind: "pi", status: "unknown", raw: undefined };
-    }
-    return (await mux().getAgent(pi, target))!;
+    return (self && linkedFarAgent({ pane: self, terminal: self }, target)) || (await mux().getAgent(pi, target))!;
   };
   const unauthorized = () => new Error("Peer messaging is not connected for these agents. The common primary can connect siblings; an endpoint can connect directly to another live agent for a named task only when the user explicitly requests it in that agent's interactive turn. Otherwise route via the launching primary.");
   const deliver = (message: PeerMessage, content: string, urgent: boolean) => {
