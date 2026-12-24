@@ -46,6 +46,7 @@ export async function startPeerInbox(
   rmSync(path, { force: true });
   const server = createServer((socket) => {
     let input = "";
+    socket.on("error", () => {}); // a sender that gave up must not end this Pi session
     socket.setEncoding("utf8");
     socket.on("data", (chunk: string) => {
       input += chunk;
@@ -70,6 +71,13 @@ export async function startPeerInbox(
   chmodSync(path, 0o600);
   return server;
 }
+
+/** Whether a live Pi listens there; a crashed one leaves its socket file behind. */
+export const peerInboxAnswers = (path: string) => new Promise<boolean>((resolve) => {
+  const socket = createConnection(path);
+  socket.once("connect", () => { socket.end(); resolve(true); });
+  socket.once("error", (error: NodeJS.ErrnoException) => resolve(error.code !== "ENOENT" && error.code !== "ECONNREFUSED"));
+});
 
 function requestPeer(path: string, request: PeerRequest): Promise<string> {
   const payload = `${JSON.stringify(request)}\n`;

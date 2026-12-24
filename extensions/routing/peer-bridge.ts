@@ -10,7 +10,7 @@ import { outboxPath, peerInboxPath, peerMessageStatus, sendPeerMessage, startPee
 type BridgeRequest = { type: "message"; message: Omit<PeerMessage, "senderPane"> } | { type: "status"; id: string };
 type Frame = { id: string; request?: BridgeRequest; reply?: PeerMessageState | "unknown" | "ok"; error?: string };
 export interface BridgeEnds { local: string; remote: string; task: string }
-export interface PeerBridge { receive: (line: string) => void; close: () => void }
+export interface PeerBridge { receive: (line: string) => void; replaced: () => boolean; close: () => void }
 
 export const RELAY_READY = "p3-peer-relay ready";
 const LINE_LIMIT = 1024 * 1024;
@@ -47,6 +47,7 @@ export async function startPeerBridge({ local, remote, task }: BridgeEnds, write
 
   // The sender is always this connection's far agent, never a name taken from the request.
   const answer = async (request: BridgeRequest): Promise<Frame["reply"]> => {
+    if (replaced()) throw new Error("This connection was replaced by a newer one");
     if (request.type === "status") return peerMessageStatus(peerInboxPath(local), request.id, remote);
     if (request.type !== "message") throw new Error("Invalid peer request");
     const { id, text, supersedes, evidence } = request.message;
@@ -65,12 +66,14 @@ export async function startPeerBridge({ local, remote, task }: BridgeEnds, write
     return STATES.includes(state) ? state as PeerMessageState : undefined;
   });
   const inode = statSync(path).ino;
-  connectUserDirected(identity(local), identity(remote), task);
+  try { connectUserDirected(identity(local), identity(remote), task); }
+  catch (error) { server.close(); throw error; }
   // After a lost network, a newer connection for this pair can replace the socket and link before this end notices.
   const replaced = () => statSync(path, { throwIfNoEntry: false })?.ino !== inode;
 
   let closed = false;
   return {
+    replaced,
     receive(line) {
       let frame: Frame;
       try { frame = JSON.parse(line); } catch { return; }
