@@ -32,6 +32,7 @@
       "./extensions/model-style.ts",
       "./extensions/telegram-notify.ts",
       "./extensions/tutor-mode.ts",
+      "./extensions/usage-limits.ts",
       "./extensions/workflow-engine.ts"
     ],
     "themes": [

@@ -177,6 +177,10 @@ The personal Auto loader registers `openai-codex/auto` using `extensions/routing
 
 Reasoning effort is capped at **High**, including manual selections and outgoing supported provider payloads. Above-High subagent overrides are rejected. Route defaults are Haiku/Opus/Sol Medium and Sonnet/Luna High. Reload Pi after updating these extensions or the model catalog.
 
+## Usage limits
+
+Agents can call `usage_limits` to see how much of your Claude, OpenAI Codex and Antigravity limits is used and when they reset. It uses the accounts signed in to Pi on that machine, and `agy usage` for Antigravity. The Claude and Codex figures come from endpoints their own apps use, which are not documented and can change; a provider that fails shows as unavailable.
+
 ## Automatic session naming
 
 After the first prompt and reply, `session-naming` asks a small model for a 3-6 word sentence-case title and sets it as the session name. It runs after the agent turn without awaiting, so it never delays the loop, and failures are silent (set `P3_SESSION_NAMING_DEBUG=1` to log them).
