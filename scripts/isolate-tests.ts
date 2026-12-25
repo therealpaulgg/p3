@@ -8,4 +8,5 @@ for (const name of Object.keys(process.env)) {
 }
 const temporary = mkdtempSync("/tmp/p3-"); // short: socket paths have a 104-character limit
 process.env.TMPDIR = temporary;
+process.env.PI_CODING_AGENT_DIR = `${temporary}/agent`; // peer links and other state of live agents
 afterAll(() => rmSync(temporary, { recursive: true, force: true }));

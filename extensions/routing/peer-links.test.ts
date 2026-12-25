@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
-import { statSync, utimesSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { canMessage, childOf, connectSiblings, followSession, keepLinks, peerIdentity, recordChild } from "./peer-links.ts";
+import { canMessage, childOf, connectSiblings, followSession, peerIdentity, recordChild } from "./peer-links.ts";
 
 const terminal = () => { const pane = `t${randomUUID()}`; return { pane, terminal: pane }; };
 const as = (sessionId: string, { pane }: { pane: string }) => peerIdentity({ id: pane, paneId: pane, terminalId: pane, kind: "pi", status: "idle", raw: {} }, pane, sessionId);
@@ -61,18 +62,27 @@ test("two simultaneous reopens of one session leave its links with the terminal 
   expect(childOf(parent, as(id, next))).toBe(true);
 });
 
-test("an idle session's links and the sessions they name count as read, others do not", async () => {
+test("links unused for months are dropped, those of a session that starts are kept", async () => {
   const [parent, child, stranger] = [terminal(), terminal(), terminal()].map((pane) => as(randomUUID(), pane));
-  const childId = randomUUID(), linked = as(childId, child);
-  recordChild(parent, linked);
+  recordChild(parent, child);
   recordChild(parent, stranger);
-  await followSession(childId, child, closed);
-  const hash = (text: string) => createHash("sha256").update(text).digest("hex");
-  const path = (name: string) => join(tmpdir(), `pi-peer-links-${process.getuid!()}`, name);
-  const files = [`child-${hash(child.pane)}.json`, `session-${hash(childId)}.json`, `child-${hash(stranger.pane)}.json`].map(path);
-  const old = new Date(Date.now() - 4 * 86_400_000);
-  for (const file of files) utimesSync(file, old, old);
-  keepLinks(linked);
-  expect(files.map((file) => statSync(file).atimeMs > Date.now() - 60_000)).toEqual([true, true, false]);
-  expect(statSync(files[1]).mtimeMs).toBe(old.getTime());
+  const file = ({ pane }: { pane: string }) => join(process.env.PI_CODING_AGENT_DIR!, "state", "peer-links", `child-${createHash("sha256").update(pane).digest("hex")}.json`);
+  const old = new Date(Date.now() - 120 * 86_400_000);
+  for (const link of [child, stranger]) utimesSync(file(link), old, old);
+  await followSession(randomUUID(), child, closed);
+  expect(childOf(parent, child)).toBe(true);
+  expect(childOf(parent, stranger)).toBe(false);
+});
+
+test("links in the temporary folder move to the permanent one, once", () => {
+  const home = mkdtempSync(join(tmpdir(), "links-")), old = join(home, `pi-peer-links-${process.getuid!()}`);
+  mkdirSync(old);
+  const [parent, child] = [terminal(), terminal()];
+  const name = `child-${createHash("sha256").update(child.pane).digest("hex")}.json`;
+  writeFileSync(join(old, name), JSON.stringify({ parent, child }));
+  const script = `const { childOf } = await import(${JSON.stringify(join(import.meta.dir, "peer-links.ts"))}); console.log(childOf(${JSON.stringify(parent)}, ${JSON.stringify(child)}));`;
+  const run = () => spawnSync(process.execPath, ["-e", script], { env: { ...process.env, TMPDIR: home, PI_CODING_AGENT_DIR: join(home, "agent") }, encoding: "utf8" }).stdout.trim();
+  expect(run()).toBe("true");
+  rmSync(join(home, "agent", "state", "peer-links", name)); // disconnected since
+  expect(run()).toBe("false");
 });

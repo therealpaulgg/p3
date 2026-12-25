@@ -20,7 +20,7 @@ import { openPeerBridge, sshTarget } from "./peer-ssh.ts";
 import { machineOf, onMachine } from "./remote.ts";
 import { shouldInterruptPeer } from "./peer-priority.ts";
 import { real, removalBlocker, removeWorktree, within } from "./worktree-cleanup.ts";
-import { canMessage, childOf, connectSiblings, connectUserDirected, disconnectSiblings, disconnectUserDirected, dropFarLinks, followSession, keepLinks, linkedFarAgent, ownerOf, peerIdentity, recordChild, type PeerIdentity } from "./peer-links.ts";
+import { canMessage, childOf, connectSiblings, connectUserDirected, disconnectSiblings, disconnectUserDirected, dropFarLinks, followSession, linkedFarAgent, ownerOf, peerIdentity, recordChild, type PeerIdentity } from "./peer-links.ts";
 
 const WorkspaceAgentParams = Type.Object({
   action: StringEnum(["create", "open"] as const, { description: "Create a worktree or open an existing one as a Herdr workspace (a space in the Herdr App)" }),
@@ -115,7 +115,6 @@ export function registerIndependentAgentTools(pi: ExtensionAPI, resolveModel: (c
   };
   const opening = new Map<string, Promise<void>>();
   let reconnect: ReturnType<typeof setTimeout> | undefined;
-  let keeping: ReturnType<typeof setInterval> | undefined;
   /** `launched`: this session started that agent, so the connection is restored until its work is closed. */
   const openBridge = (remote: string, task: string, session?: string, launched = false): Promise<void> => {
     const pending = opening.get(remote);
@@ -326,17 +325,11 @@ export function registerIndependentAgentTools(pi: ExtensionAPI, resolveModel: (c
       const receipt = receipts.get(id);
       return receipt?.message.senderPane === senderPane ? receipt.state : undefined;
     });
-    clearInterval(keeping);
-    keeping = setInterval(() => {
-      void selfPeer(paneId, ctx).then(keepLinks).catch(() => undefined);
-    }, 60 * 60_000);
-    keeping.unref();
     if (backend === "core") void reconnectLaunched(ctx).catch(() => undefined);
   });
   pi.on("session_shutdown", (event) => {
     if (inbox) { inbox.close(); inbox = undefined; }
     clearTimeout(reconnect);
-    clearInterval(keeping);
     for (const { close } of bridges.values()) close();
     bridges.clear();
     if (inboxPath) {

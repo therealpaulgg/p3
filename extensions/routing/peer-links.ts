@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { MuxAgent } from "./mux.ts";
 
@@ -13,7 +13,19 @@ interface SiblingLink { kind?: "sibling"; children: [PeerIdentity, PeerIdentity]
 interface UserLink { kind: "user-directed"; primary?: string; children: [PeerIdentity, PeerIdentity]; task: string }
 type Edge = SiblingLink | UserLink;
 
-const root = join(tmpdir(), `pi-peer-links-${process.getuid?.() ?? "local"}`);
+// Not getAgentDir(): the relay for other machines runs without Pi's packages.
+const root = join(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), "state", "peer-links");
+const KEEP_MS = 90 * 24 * 60 * 60_000;
+// Links used to live in the temporary folder, which a reboot clears.
+const temporary = join(tmpdir(), `pi-peer-links-${process.getuid?.() ?? "local"}`);
+if (!existsSync(root) && existsSync(temporary)) {
+  const copy = `${root}.${process.pid}.${randomUUID()}`;
+  try {
+    mkdirSync(join(root, ".."), { recursive: true, mode: 0o700 });
+    cpSync(temporary, copy, { recursive: true, preserveTimestamps: true, filter: (path) => path === temporary || path.endsWith(".json") });
+    renameSync(copy, root);
+  } catch { rmSync(copy, { recursive: true, force: true }); /* another session was first, or the next one retries */ }
+}
 const key = (pane: string) => createHash("sha256").update(pane).digest("hex");
 const childPath = (pane: string) => join(root, `child-${key(pane)}.json`);
 const edgePath = (a: string, b: string) => join(root, `edge-${[key(a), key(b)].sort().join("-")}.json`);
@@ -152,21 +164,17 @@ export async function followSession(sessionId: string, { pane, terminal }: PeerI
       rewriteLinks((party) => party.session === session && same(party, previous) ? { ...self, session } : party);
     }
     write(sessionPath(sessionId), self);
+    dropOldLinks(self);
   });
 }
 
-/** macOS deletes temporary files nobody has read for three days. Marks the links of an idle session, and the sessions they name, as read. */
-export function keepLinks(self: PeerIdentity): void {
-  const touch = (path: string) => {
-    // nameSessions compares modification times.
-    try { utimesSync(path, new Date(), statSync(path).mtime); } catch { /* removed meanwhile */ }
-  };
-  for (const file of readdirSync(root).filter((name) => /^(child|edge)-.*\.json$/.test(name))) {
-    const link = read<ChildLink & Partial<SiblingLink>>(join(root, file));
-    const parties = link ? [link.child, link.parent, ...(link.children ?? [])].filter(Boolean) : [];
-    if (!parties.some((party) => same(party, self))) continue;
-    touch(join(root, file));
-    for (const { session } of parties) if (session) touch(join(root, `session-${session}.json`));
+/** Forgets what no session has used for a long time. Starting a session counts as using its links. */
+function dropOldLinks(self: PeerIdentity): void {
+  for (const file of readdirSync(root).filter((name) => name.endsWith(".json"))) {
+    const path = join(root, file);
+    const link = read<ChildLink & Partial<SiblingLink>>(path);
+    if ([link?.child, link?.parent, ...(link?.children ?? [])].some((party) => party && same(party, self))) utimesSync(path, new Date(), new Date());
+    else if (Date.now() - statSync(path).mtimeMs > KEEP_MS) rmSync(path, { force: true });
   }
 }
 
