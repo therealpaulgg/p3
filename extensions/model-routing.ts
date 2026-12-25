@@ -8,7 +8,7 @@ import { Type } from "typebox";
 import { classifyDelegation, classifyModelRoute, planFallback, routes, selectEligibleRoute, clampThinkingLevel, routeTier, type CapabilityTier, type Route, type RouteName, type RoutingDecision, type ThinkingLevel } from "./routing/policy.ts";
 import { availableTaskActions, buildCompletionMessage, canDeliverCompletion, boundNotification, COMPLETION_KIND, formatModelLabel, formatTaskWidget, isActiveTask, markCompletionDelivered, markNotified, recommendEscalation, resetCompletionDelivery, taskMetadata, taskWidgetItems, telemetryRecord, WIDGET_KEY, type TaskHandle, type TaskWidgetItem } from "./routing/state.ts";
 import { proveTaskAbsent, recoverAbsentTask, readHerdrResult, verifyTaskAgent, watchHerdrTask as startHerdrWatcher } from "./routing/herdr.ts";
-import { mux, selfIdentity } from "./routing/mux.ts";
+import { detectMux, mux, selfIdentity } from "./routing/mux.ts";
 import { pathForResultRef, askPathForAssignment, readAssignmentReceipt, readAssignmentResult, writeCancellationIntent } from "./routing/artifacts.ts";
 import { readAssignmentAsk, readPendingAssignmentAsk, writeAssignmentReply, cancelAssignmentAsk, type AssignmentAsk } from "./routing/questions.ts";
 import { orchestrationError, orchestrationErrorResult } from "./routing/errors.ts";
@@ -75,6 +75,9 @@ export { classifyDelegation, classifyModelRoute, planFallback } from "./routing/
 export { recommendEscalation } from "./routing/state.ts";
 
 export default function modelRoutingExtension(pi: ExtensionAPI) {
+  // A core terminal looks local to Pi, but whoever reads it may be on another account or machine, so
+  // copies must also go through the terminal.
+  if (detectMux() === "core") process.env.PI_CLIPBOARD_OSC52 ??= "1";
   registerFailoverModels(pi);
   let selectedRoute: RouteName | undefined;
   let lastDecision: (RoutingDecision & { timestamp: number }) | undefined;
